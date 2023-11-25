@@ -57,7 +57,7 @@ unsigned int sysctl_sched_base_slice			= 3000000ULL;
 static unsigned int normalized_sysctl_sched_base_slice	= 3000000ULL;
 
 
-const_debug unsigned int sysctl_sched_migration_cost	= 250000UL;
+const_debug unsigned int sysctl_sched_migration_cost	= 0UL;
 
 DEFINE_PER_CPU_READ_MOSTLY(int, sched_load_boost);
 
