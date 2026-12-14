@@ -533,6 +533,8 @@ CLANG_FLAGS	+= -Werror=unknown-warning-option
 CLANG_FLAGS	+= -Wno-address-of-packed-member
 CLANG_FLAGS	+= -Wno-error=address-of-packed-member
 CLANG_FLAGS	+= -fuse-ld=lld
+# Suppress unused-argument errors (e.g. -fuse-ld=lld) in early as-instr probes
+CLANG_FLAGS	+= -Qunused-arguments
 KBUILD_CPPFLAGS	+= $(CLANG_FLAGS)
 export CLANG_FLAGS
 endif
