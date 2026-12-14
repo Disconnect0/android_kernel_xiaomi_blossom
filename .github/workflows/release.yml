@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'sashimi-*'
+      - 'release-*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (defaults to sashimi-<run_number>)'
+        required: false
+        type: string
+        default: ''
+      release_name:
+        description: 'Release title (defaults to tag name)'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Mark as pre-release'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Create as draft release'
+        required: false
+        type: boolean
+        default: false
+      anykernel3_repo:
+        description: 'Optional AnyKernel3 repository (owner/repo or git URL)'
+        required: false
+        type: string
+        default: ''
+      anykernel3_branch:
+        description: 'Optional AnyKernel3 branch or tag'
+        required: false
+        type: string
+        default: ''
+      toolchain_method:
+        description: 'Toolchain source (auto uses repo var or defaults to git)'
+        required: false
+        type: choice
+        options:
+          - auto
+          - git
+          - tar.gz
+        default: auto
+      toolchain_url:
+        description: 'Toolchain git URL or .tar.gz URL/path'
+        required: false
+        type: string
+        default: ''
+      toolchain_branch:
+        description: 'Toolchain git branch/tag when using git'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      anykernel3_repo: ${{ inputs.anykernel3_repo || '' }}
+      anykernel3_branch: ${{ inputs.anykernel3_branch || '' }}
+      toolchain_method: ${{ inputs.toolchain_method || 'auto' }}
+      toolchain_url: ${{ inputs.toolchain_url || '' }}
+      toolchain_branch: ${{ inputs.toolchain_branch || '' }}
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact-name }}
+          path: release-assets
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_NAME: ${{ inputs.release_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            tag="$REF_NAME"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            tag="$INPUT_TAG"
+          else
+            tag="sashimi-${RUN_NUMBER}"
+          fi
+
+          if [[ -n "$INPUT_NAME" ]]; then
+            title="$INPUT_NAME"
+          else
+            title="$tag"
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+          ls -lh release-assets/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          draft: ${{ inputs.draft || false }}
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
+          files: release-assets/*

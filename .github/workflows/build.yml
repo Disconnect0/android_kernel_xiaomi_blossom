@@ -1,0 +1,200 @@
+name: Build Kernel
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      anykernel3_repo:
+        description: 'Optional AnyKernel3 repository (owner/repo or git URL)'
+        required: false
+        type: string
+        default: ''
+      anykernel3_branch:
+        description: 'Optional AnyKernel3 branch or tag'
+        required: false
+        type: string
+        default: ''
+      toolchain_method:
+        description: 'Toolchain source (auto uses repo var or defaults to git)'
+        required: false
+        type: choice
+        options:
+          - auto
+          - git
+          - tar.gz
+        default: auto
+      toolchain_url:
+        description: 'Toolchain git URL or .tar.gz URL/path'
+        required: false
+        type: string
+        default: ''
+      toolchain_branch:
+        description: 'Toolchain git branch/tag when using git'
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      anykernel3_repo:
+        description: 'Optional AnyKernel3 repository (owner/repo or git URL)'
+        required: false
+        type: string
+        default: ''
+      anykernel3_branch:
+        description: 'Optional AnyKernel3 branch or tag'
+        required: false
+        type: string
+        default: ''
+      toolchain_method:
+        description: 'Toolchain source: auto, git, or tar.gz'
+        required: false
+        type: string
+        default: 'auto'
+      toolchain_url:
+        description: 'Toolchain git URL or .tar.gz URL/path'
+        required: false
+        type: string
+        default: ''
+      toolchain_branch:
+        description: 'Toolchain git branch/tag when using git'
+        required: false
+        type: string
+        default: ''
+    outputs:
+      artifact-name:
+        description: 'Name of the uploaded build artifact'
+        value: ${{ jobs.build.outputs.artifact-name }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Xiaomi Blossom Kernel
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact-name: ${{ steps.collect.outputs.artifact-name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc \
+            bison \
+            build-essential \
+            cpio \
+            curl \
+            flex \
+            libelf-dev \
+            libssl-dev \
+            libtinfo6 \
+            libxml2 \
+            libzstd1 \
+            zip \
+            zlib1g
+
+      - name: Resolve toolchain configuration
+        id: tc
+        env:
+          INPUT_METHOD: ${{ inputs.toolchain_method }}
+          INPUT_URL: ${{ inputs.toolchain_url }}
+          INPUT_BRANCH: ${{ inputs.toolchain_branch }}
+          VAR_METHOD: ${{ vars.TOOLCHAIN_METHOD }}
+          VAR_URL: ${{ vars.TOOLCHAIN_URL }}
+          VAR_BRANCH: ${{ vars.TOOLCHAIN_BRANCH }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          method="$INPUT_METHOD"
+          if [[ -z "$method" || "$method" == "auto" ]]; then
+            method="${VAR_METHOD:-git}"
+          fi
+
+          url="${INPUT_URL:-$VAR_URL}"
+          branch="${INPUT_BRANCH:-$VAR_BRANCH}"
+
+          if [[ "$method" == "git" ]]; then
+            url="${url:-https://gitlab.com/a3-Prjkt/a3-clang.git}"
+            branch="${branch:-16.x}"
+          elif [[ "$method" == "tar.gz" || "$method" == "targz" || "$method" == "tar" ]]; then
+            url="$(TOOLCHAIN_METHOD="$method" TOOLCHAIN_URL="$url" ./build.sh --resolve-toolchain-url)"
+          fi
+
+          cache_hash="$(printf '%s|%s|%s' "$method" "$url" "$branch" | sha256sum | cut -c1-16)"
+          {
+            echo "method=$method"
+            echo "url=$url"
+            echo "branch=$branch"
+            echo "cache-key=${{ runner.os }}-tc-${method}-${cache_hash}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/tc/a3-clang
+          key: ${{ steps.tc.outputs.cache-key }}
+
+      - name: Prepare AnyKernel3 (if configured)
+        env:
+          AK3_REPO: ${{ inputs.anykernel3_repo || vars.ANYKERNEL3_REPO }}
+          AK3_BRANCH: ${{ inputs.anykernel3_branch || vars.ANYKERNEL3_BRANCH }}
+        run: |
+          if [[ -d AnyKernel3 || -d ak3 ]]; then
+            echo "Using AnyKernel3 directory from repository."
+            exit 0
+          fi
+          if [[ -z "$AK3_REPO" ]]; then
+            echo "No AnyKernel3 directory or repository configured; skipping AnyKernel3 packaging."
+            exit 0
+          fi
+          if [[ "$AK3_REPO" != *://* && "$AK3_REPO" != git@* ]]; then
+            AK3_REPO="https://github.com/${AK3_REPO}.git"
+          fi
+          clone_args=(--depth=1)
+          if [[ -n "$AK3_BRANCH" ]]; then
+            clone_args+=(--branch "$AK3_BRANCH")
+          fi
+          git clone "${clone_args[@]}" "$AK3_REPO" AnyKernel3
+
+      - name: Build kernel
+        env:
+          TOOLCHAIN_METHOD: ${{ steps.tc.outputs.method }}
+          TOOLCHAIN_URL: ${{ steps.tc.outputs.url }}
+          TOOLCHAIN_BRANCH: ${{ steps.tc.outputs.branch }}
+        run: ./build.sh
+
+      - name: Collect build outputs
+        id: collect
+        run: |
+          mkdir -p dist
+          cp out/arch/arm64/boot/Image.gz dist/Image.gz
+
+          shopt -s nullglob
+          zips=(out/*.zip)
+          if (( ${#zips[@]} > 0 )); then
+            cp "${zips[@]}" dist/
+            echo "AnyKernel3 archive(s) found:"
+            printf '  %s\n' "${zips[@]}"
+          else
+            echo "No AnyKernel3 archive found; uploading Image.gz only."
+          fi
+
+          artifact_name="sashimi-blossom-${{ github.run_number }}"
+          echo "artifact-name=$artifact_name" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.collect.outputs.artifact-name }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true

@@ -8,9 +8,21 @@ DEFCONFIG="blossom_defconfig"
 TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-$HOME/tc/a3-clang}"
 CLANG_DIR="${CLANG_DIR:-$TOOLCHAIN_DIR/bin}"
 A3_CLANG_BRANCH="16.x"
+DEFAULT_TARGZ_REPO="https://github.com/a3-Prjkt/a3-llvmbuild"
+TOOLCHAIN_METHOD="${TOOLCHAIN_METHOD:-git}"
+TOOLCHAIN_URL="${TOOLCHAIN_URL:-}"
+TOOLCHAIN_BRANCH="${TOOLCHAIN_BRANCH:-$A3_CLANG_BRANCH}"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 CROSS_COMPILE_COMPAT="${CROSS_COMPILE_COMPAT:-arm-linux-androideabi-}"
-ANYKERNEL3_DIR="${ANYKERNEL3_DIR:-$ROOT_DIR/AnyKernel3}"
+if [[ -z "${ANYKERNEL3_DIR:-}" ]]; then
+	if [[ -d "$ROOT_DIR/AnyKernel3" ]]; then
+		ANYKERNEL3_DIR="$ROOT_DIR/AnyKernel3"
+	elif [[ -d "$ROOT_DIR/ak3" ]]; then
+		ANYKERNEL3_DIR="$ROOT_DIR/ak3"
+	else
+		ANYKERNEL3_DIR="$ROOT_DIR/AnyKernel3"
+	fi
+fi
 JOBS="${JOBS:-$(nproc --all)}"
 
 usage() {
@@ -21,14 +33,18 @@ Build the Xiaomi Blossom kernel using blossom_defconfig.
 Options may be combined, for example: ./build.sh --deps --clean
 
 Options:
-  --deps   Install build dependencies (bc and flex), then build
-  --clean  Remove the output directory, then build
-  --regen  Regenerate arch/arm64/configs/blossom_defconfig and exit
-  --help   Show this help
+  --deps                  Install build dependencies (bc, flex, bison, libssl-dev, libxml2), then build
+  --clean                 Remove the output directory, then build
+  --regen                 Regenerate arch/arm64/configs/blossom_defconfig and exit
+  --resolve-toolchain-url Print the resolved toolchain URL/path and exit
+  --help                  Show this help
 
 Optional environment variables:
   CLANG_DIR           Directory containing clang and LLVM tools
-  TOOLCHAIN_DIR       A3 Clang checkout directory (default: ~/tc/a3-clang)
+  TOOLCHAIN_DIR       Toolchain checkout/extract directory (default: ~/tc/a3-clang)
+  TOOLCHAIN_METHOD    Toolchain source type: git (default) or tar.gz
+  TOOLCHAIN_URL       Git URL, .tar.gz URL/path, GitHub repo URL (for latest release), or "latest"
+  TOOLCHAIN_BRANCH    Git branch/tag when TOOLCHAIN_METHOD=git (default: 16.x)
   CROSS_COMPILE       AArch64 GNU tool prefix (default: aarch64-linux-gnu-)
   CROSS_COMPILE_COMPAT ARM GNU tool prefix (default: arm-linux-androideabi-)
   ANYKERNEL3_DIR      AnyKernel3 directory to package with the kernel
@@ -39,6 +55,7 @@ EOF
 RUN_DEPS=false
 CLEAN_OUT=false
 REGENERATE=false
+RESOLVE_TOOLCHAIN_URL=false
 SHOW_HELP=false
 
 for option in "$@"; do
@@ -47,6 +64,7 @@ for option in "$@"; do
 		--deps) RUN_DEPS=true ;;
 		--clean|-c) CLEAN_OUT=true ;;
 		--regen|-r) REGENERATE=true ;;
+		--resolve-toolchain-url) RESOLVE_TOOLCHAIN_URL=true ;;
 		*)
 			printf 'Unknown option: %s\n' "$option" >&2
 			usage >&2
@@ -61,7 +79,12 @@ if [[ "$SHOW_HELP" == true ]]; then
 fi
 
 if [[ "$RUN_DEPS" == true ]]; then
-	sudo apt-get update && sudo apt-get install -y bc flex
+	sudo apt-get update
+	deps=(bc bison flex libelf-dev libssl-dev zip)
+	if apt-cache show libxml2 >/dev/null 2>&1; then
+		deps+=(libxml2)
+	fi
+	sudo apt-get install -y "${deps[@]}"
 fi
 
 if [[ "$CLEAN_OUT" == true ]]; then
@@ -74,6 +97,202 @@ if [[ "$REGENERATE" == true ]]; then
 	exit 0
 fi
 
+resolve_github_targz_release() {
+	local repo="$1"
+
+	repo="${repo%/}"
+	repo="${repo%/releases/latest}"
+	repo="${repo%/releases}"
+	repo="${repo%.git}"
+	repo="${repo#https://github.com/}"
+	repo="${repo#http://github.com/}"
+
+	if [[ ! "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+		printf 'Invalid GitHub repository for tar.gz release lookup: %s\n' "$1" >&2
+		exit 1
+	fi
+
+	if ! command -v python3 >/dev/null 2>&1; then
+		printf 'python3 is required to query GitHub release metadata.\n' >&2
+		exit 1
+	fi
+
+	python3 - "$repo" <<'PY'
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+repo = sys.argv[1]
+token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+headers = {
+    "Accept": "application/vnd.github+json",
+    "User-Agent": "sashimi-kernel-build",
+}
+if token:
+    headers["Authorization"] = f"Bearer {token}"
+
+
+def fetch_json(url):
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.load(resp)
+
+
+def pick_targz(release):
+    if not isinstance(release, dict) or release.get("draft"):
+        return None
+    for asset in release.get("assets", []):
+        name = asset.get("name", "")
+        if name.endswith(".tar.gz") or name.endswith(".tgz"):
+            return asset.get("browser_download_url")
+    return None
+
+
+try:
+    latest = fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
+    url = pick_targz(latest)
+    if url:
+        print(url)
+        sys.exit(0)
+except urllib.error.HTTPError as exc:
+    if exc.code != 404:
+        raise
+
+for release in fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=10"):
+    url = pick_targz(release)
+    if url:
+        print(url)
+        sys.exit(0)
+
+sys.stderr.write(f"No .tar.gz release asset found in {repo}\n")
+sys.exit(1)
+PY
+}
+
+resolve_targz_source() {
+	local url="$1"
+
+	if [[ -z "$url" ]]; then
+		if [[ -f "$ROOT_DIR/a3-toolchain.tar.gz" ]]; then
+			printf '%s\n' "$ROOT_DIR/a3-toolchain.tar.gz"
+			return 0
+		fi
+		resolve_github_targz_release "$DEFAULT_TARGZ_REPO"
+		return 0
+	fi
+
+	if [[ "$url" == "latest" ]]; then
+		resolve_github_targz_release "$DEFAULT_TARGZ_REPO"
+		return 0
+	fi
+
+	if [[ "$url" != *.tar.gz && "$url" != *.tgz && "$url" != */releases/download/* && "$url" != */archive/* ]]; then
+		if [[ "$url" =~ ^https?://github\.com/ ]]; then
+			resolve_github_targz_release "$url"
+			return 0
+		fi
+		if [[ ! -e "$url" && "$url" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+			resolve_github_targz_release "$url"
+			return 0
+		fi
+	fi
+
+	printf '%s\n' "$url"
+}
+
+if [[ "$RESOLVE_TOOLCHAIN_URL" == true ]]; then
+	case "$TOOLCHAIN_METHOD" in
+		git)
+			printf '%s\n' "${TOOLCHAIN_URL:-https://gitlab.com/a3-Prjkt/a3-clang.git}"
+			;;
+		tar.gz|targz|tar)
+			resolve_targz_source "$TOOLCHAIN_URL"
+			;;
+		*)
+			printf 'Unsupported TOOLCHAIN_METHOD: %s (expected git or tar.gz)\n' "$TOOLCHAIN_METHOD" >&2
+			exit 2
+			;;
+	esac
+	exit 0
+fi
+
+fetch_toolchain() {
+	local method="$1"
+	local url="$2"
+	local branch="$3"
+
+	mkdir -p -- "$(dirname -- "$TOOLCHAIN_DIR")"
+
+	case "$method" in
+		git)
+			if ! command -v git >/dev/null 2>&1; then
+				printf 'git is required to fetch the toolchain.\n' >&2
+				exit 1
+			fi
+			local repo="${url:-https://gitlab.com/a3-Prjkt/a3-clang.git}"
+			local clone_args=(--depth=1)
+			if [[ -n "$branch" ]]; then
+				clone_args+=(--branch "$branch")
+			fi
+			printf 'Cloning toolchain (%s) into %s\n' "$repo" "$TOOLCHAIN_DIR"
+			git clone "${clone_args[@]}" "$repo" "$TOOLCHAIN_DIR"
+			;;
+		tar.gz|targz|tar)
+			url="$(resolve_targz_source "$url")"
+			if ! command -v tar >/dev/null 2>&1; then
+				printf 'tar is required to extract the toolchain archive.\n' >&2
+				exit 1
+			fi
+
+			(
+				local tmp_dir archive extract_dir clang_bin src_root
+				tmp_dir="$(mktemp -d)"
+				trap 'rm -rf -- "$tmp_dir"' EXIT
+				extract_dir="$tmp_dir/extract"
+				mkdir -p -- "$extract_dir"
+
+				if [[ "$url" =~ ^https?:// ]]; then
+					if ! command -v curl >/dev/null 2>&1; then
+						printf 'curl is required to download the toolchain archive.\n' >&2
+						exit 1
+					fi
+					archive="$tmp_dir/toolchain.tar.gz"
+					printf 'Downloading toolchain archive %s\n' "$url"
+					curl -fSL --retry 3 --retry-delay 5 -o "$archive" "$url"
+				else
+					if [[ ! -f "$url" ]]; then
+						printf 'Toolchain archive not found: %s\n' "$url" >&2
+						exit 1
+					fi
+					archive="$url"
+					printf 'Extracting local toolchain archive %s\n' "$archive"
+				fi
+
+				tar -xzf "$archive" -C "$extract_dir"
+
+				if [[ -x "$extract_dir/bin/clang" ]]; then
+					src_root="$extract_dir"
+				else
+					clang_bin="$(find "$extract_dir" -maxdepth 3 \( -type f -o -type l \) -name clang -path '*/bin/clang' -print -quit)"
+					if [[ -z "$clang_bin" ]]; then
+						printf 'Extracted archive does not contain bin/clang.\n' >&2
+						exit 1
+					fi
+					src_root="$(dirname -- "$(dirname -- "$clang_bin")")"
+				fi
+
+				mv -- "$src_root" "$TOOLCHAIN_DIR"
+			)
+			;;
+		*)
+			printf 'Unsupported TOOLCHAIN_METHOD: %s (expected git or tar.gz)\n' "$method" >&2
+			exit 2
+			;;
+	esac
+}
+
 if [[ ! -x "$CLANG_DIR/clang" ]]; then
 	if [[ "$CLANG_DIR" != "$TOOLCHAIN_DIR/bin" ]]; then
 		printf 'Clang not found in CLANG_DIR: %s\n' "$CLANG_DIR" >&2
@@ -83,18 +302,11 @@ if [[ ! -x "$CLANG_DIR/clang" ]]; then
 		printf 'Toolchain directory exists but clang is missing: %s\n' "$TOOLCHAIN_DIR" >&2
 		exit 1
 	fi
-	if ! command -v git >/dev/null 2>&1; then
-		printf 'git is required to fetch the A3 Clang toolchain.\n' >&2
-		exit 1
-	fi
-	mkdir -p -- "$(dirname -- "$TOOLCHAIN_DIR")"
-	printf 'Cloning A3 Clang branch %s into %s\n' "$A3_CLANG_BRANCH" "$TOOLCHAIN_DIR"
-	git clone --depth=1 --branch "$A3_CLANG_BRANCH" \
-		https://gitlab.com/a3-Prjkt/a3-clang.git "$TOOLCHAIN_DIR"
+	fetch_toolchain "$TOOLCHAIN_METHOD" "$TOOLCHAIN_URL" "$TOOLCHAIN_BRANCH"
 fi
 export PATH="$CLANG_DIR:$PATH"
 
-for tool in make clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-size llvm-strip; do
+for tool in make clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-readelf llvm-strip; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		printf 'Required tool not found: %s\n' "$tool" >&2
 		if [[ ! -d "$CLANG_DIR" ]]; then
@@ -118,6 +330,9 @@ KERNEL_MAKE_ARGS=(
 	CROSS_COMPILE="$CROSS_COMPILE"
 	CROSS_COMPILE_COMPAT="$CROSS_COMPILE_COMPAT"
 )
+if ! command -v llvm-size >/dev/null 2>&1 && command -v "${CROSS_COMPILE}size" >/dev/null 2>&1; then
+	KERNEL_MAKE_ARGS+=(OBJSIZE="${CROSS_COMPILE}size")
+fi
 
 make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG"
 make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig
@@ -137,14 +352,15 @@ if [[ -d "$ANYKERNEL3_DIR" ]]; then
 		exit 1
 	fi
 
-	ARCHIVE="$OUT_DIR/sashimi-blossom-$(date -u +%Y%m%d-%H%M).zip"
+	ZIPNAME="Sashimi-Blossom-$(TZ=Asia/Manila date +"%Y%m%d-%H%M").zip"
+	ARCHIVE="$OUT_DIR/$ZIPNAME"
 	(
 		STAGING_DIR="$(mktemp -d "$OUT_DIR/package.XXXXXX")"
 		trap 'rm -rf -- "$STAGING_DIR"' EXIT
 		cp -a -- "$ANYKERNEL3_DIR/." "$STAGING_DIR/"
 		cp -- "$IMAGE" "$STAGING_DIR/Image.gz"
 		cd "$STAGING_DIR"
-		zip -r9 "$ARCHIVE" . -x '.git/*' 'README.md' '*placeholder*'
+		zip -r9 "$ARCHIVE" . -x '.git' '.git/*' 'README.md' '*placeholder*'
 	)
 	printf 'Flashable package: %s\n' "$ARCHIVE"
 else
