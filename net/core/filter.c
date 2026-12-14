@@ -3722,12 +3722,6 @@ static u32 __bpf_skb_min_len(const struct sk_buff *skb)
 		if (offset > 0)
 			min_len = offset;
 	}
-	if (skb->ip_summed == CHECKSUM_PARTIAL) {
-		offset = skb_checksum_start_offset(skb) +
-			 skb->csum_offset + sizeof(__sum16);
-		if (offset > 0)
-			min_len = offset;
-	}
 	return min_len;
 }
 
@@ -3744,6 +3738,11 @@ static int bpf_skb_grow_rcsum(struct sk_buff *skb, unsigned int new_len)
 
 static int bpf_skb_trim_rcsum(struct sk_buff *skb, unsigned int new_len)
 {
+	if (skb->ip_summed == CHECKSUM_PARTIAL &&
+	    new_len < skb_checksum_start_offset(skb) + skb->csum_offset +
+		      sizeof(__sum16))
+		skb->ip_summed = CHECKSUM_NONE;
+
 	return __skb_trim_rcsum(skb, new_len);
 }
 
@@ -7562,6 +7561,8 @@ static const struct bpf_func_proto *
 lwt_seg6local_func_proto(enum bpf_func_id func_id, const struct bpf_prog *prog)
 {
 	switch (func_id) {
+	case BPF_FUNC_skb_pull_data:
+		return NULL;
 #if IS_ENABLED(CONFIG_IPV6_SEG6_BPF)
 	case BPF_FUNC_lwt_seg6_store_bytes:
 		return &bpf_lwt_seg6_store_bytes_proto;
@@ -9170,31 +9171,15 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 /* Helper macro for adding read access to tcp_sock or sock fields. */
 #define SOCK_OPS_GET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ)			      \
 	do {								      \
-		int fullsock_reg = si->dst_reg, reg = BPF_REG_9, jmp = 2;     \
-		BUILD_BUG_ON(sizeof_field(OBJ, OBJ_FIELD) >		      \
-			     sizeof_field(struct bpf_sock_ops, BPF_FIELD));   \
-		if (si->dst_reg == reg || si->src_reg == reg)		      \
-			reg--;						      \
-		if (si->dst_reg == reg || si->src_reg == reg)		      \
-			reg--;						      \
-		if (si->dst_reg == si->src_reg) {			      \
-			*insn++ = BPF_STX_MEM(BPF_DW, si->src_reg, reg,	      \
-					  offsetof(struct bpf_sock_ops_kern,  \
-					  temp));			      \
-			fullsock_reg = reg;				      \
-			jmp += 2;					      \
-		}							      \
+		BUILD_BUG_ON(FIELD_SIZEOF(OBJ, OBJ_FIELD) >		      \
+			     FIELD_SIZEOF(struct bpf_sock_ops, BPF_FIELD));   \
 		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern,     \
 						is_fullsock),		      \
-				      fullsock_reg, si->src_reg,	      \
+				      si->dst_reg, si->src_reg,		      \
 				      offsetof(struct bpf_sock_ops_kern,      \
 					       is_fullsock));		      \
-		*insn++ = BPF_JMP_IMM(BPF_JEQ, fullsock_reg, 0, jmp);	      \
-		if (si->dst_reg == si->src_reg)				      \
-			*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->src_reg,	      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-				      temp));				      \
+		*insn++ = BPF_JMP_IMM(BPF_JEQ, si->dst_reg, 0, 2);	      \
 		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
 						struct bpf_sock_ops_kern, sk),\
 				      si->dst_reg, si->src_reg,		      \
@@ -9203,104 +9188,7 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 						       OBJ_FIELD),	      \
 				      si->dst_reg, si->dst_reg,		      \
 				      offsetof(OBJ, OBJ_FIELD));	      \
-		if (si->dst_reg == si->src_reg)	{			      \
-			*insn++ = BPF_JMP_A(1);				      \
-			*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->src_reg,	      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-				      temp));				      \
-		}							      \
 	} while (0)
-
-#define SOCK_OPS_GET_SK()							      \
-	do {								      \
-		int fullsock_reg = si->dst_reg, reg = BPF_REG_9, jmp = 1;     \
-		if (si->dst_reg == reg || si->src_reg == reg)		      \
-			reg--;						      \
-		if (si->dst_reg == reg || si->src_reg == reg)		      \
-			reg--;						      \
-		if (si->dst_reg == si->src_reg) {			      \
-			*insn++ = BPF_STX_MEM(BPF_DW, si->src_reg, reg,	      \
-					  offsetof(struct bpf_sock_ops_kern,  \
-					  temp));			      \
-			fullsock_reg = reg;				      \
-			jmp += 2;					      \
-		}							      \
-		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
-						struct bpf_sock_ops_kern,     \
-						is_fullsock),		      \
-				      fullsock_reg, si->src_reg,	      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-					       is_fullsock));		      \
-		*insn++ = BPF_JMP_IMM(BPF_JEQ, fullsock_reg, 0, jmp);	      \
-		if (si->dst_reg == si->src_reg)				      \
-			*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->src_reg,	      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-				      temp));				      \
-		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
-						struct bpf_sock_ops_kern, sk),\
-				      si->dst_reg, si->src_reg,		      \
-				      offsetof(struct bpf_sock_ops_kern, sk));\
-		if (si->dst_reg == si->src_reg)	{			      \
-			*insn++ = BPF_JMP_A(1);				      \
-			*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->src_reg,	      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-				      temp));				      \
-		}							      \
-	} while (0)
-
-#define SOCK_OPS_GET_TCP_SOCK_FIELD(FIELD) \
-		SOCK_OPS_GET_FIELD(FIELD, FIELD, struct tcp_sock)
-
-/* Helper macro for adding write access to tcp_sock or sock fields.
- * The macro is called with two registers, dst_reg which contains a pointer
- * to ctx (context) and src_reg which contains the value that should be
- * stored. However, we need an additional register since we cannot overwrite
- * dst_reg because it may be used later in the program.
- * Instead we "borrow" one of the other register. We first save its value
- * into a new (temp) field in bpf_sock_ops_kern, use it, and then restore
- * it at the end of the macro.
- */
-#define SOCK_OPS_SET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ)			      \
-	do {								      \
-		int reg = BPF_REG_9;					      \
-		BUILD_BUG_ON(FIELD_SIZEOF(OBJ, OBJ_FIELD) >		      \
-			     FIELD_SIZEOF(struct bpf_sock_ops, BPF_FIELD));   \
-		if (si->dst_reg == reg || si->src_reg == reg)		      \
-			reg--;						      \
-		if (si->dst_reg == reg || si->src_reg == reg)		      \
-			reg--;						      \
-		*insn++ = BPF_STX_MEM(BPF_DW, si->dst_reg, reg,		      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-					       temp));			      \
-		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
-						struct bpf_sock_ops_kern,     \
-						is_fullsock),		      \
-				      reg, si->dst_reg,			      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-					       is_fullsock));		      \
-		*insn++ = BPF_JMP_IMM(BPF_JEQ, reg, 0, 2);		      \
-		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
-						struct bpf_sock_ops_kern, sk),\
-				      reg, si->dst_reg,			      \
-				      offsetof(struct bpf_sock_ops_kern, sk));\
-		*insn++ = BPF_STX_MEM(BPF_FIELD_SIZEOF(OBJ, OBJ_FIELD),	      \
-				      reg, si->src_reg,			      \
-				      offsetof(OBJ, OBJ_FIELD));	      \
-		*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->dst_reg,		      \
-				      offsetof(struct bpf_sock_ops_kern,      \
-					       temp));			      \
-	} while (0)
-
-#define SOCK_OPS_GET_OR_SET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ, TYPE)	      \
-	do {								      \
-		if (TYPE == BPF_WRITE)					      \
-			SOCK_OPS_SET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ);	      \
-		else							      \
-			SOCK_OPS_GET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ);	      \
-	} while (0)
-
-	if (insn > insn_buf)
-		return insn - insn_buf;
 
 	switch (si->off) {
 	case offsetof(struct bpf_sock_ops, op):
@@ -9450,18 +9338,63 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		break;
 
 	case offsetof(struct bpf_sock_ops, rtt_min):
-		BUILD_BUG_ON(FIELD_SIZEOF(struct tcp_sock, rtt_min) !=
-			     sizeof(struct minmax));
-		BUILD_BUG_ON(sizeof(struct minmax) <
-			     sizeof(struct minmax_sample));
+		SOCK_OPS_GET_FIELD(rtt_min, rtt_min.s[0].v, struct tcp_sock);
+		break;
 
-		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(
-						struct bpf_sock_ops_kern, sk),
-				      si->dst_reg, si->src_reg,
-				      offsetof(struct bpf_sock_ops_kern, sk));
-		*insn++ = BPF_LDX_MEM(BPF_W, si->dst_reg, si->dst_reg,
-				      offsetof(struct tcp_sock, rtt_min) +
-				      FIELD_SIZEOF(struct minmax_sample, t));
+/* Helper macro for adding write access to tcp_sock or sock fields.
+ * The macro is called with two registers, dst_reg which contains a pointer
+ * to ctx (context) and src_reg which contains the value that should be
+ * stored. However, we need an additional register since we cannot overwrite
+ * dst_reg because it may be used later in the program.
+ * Instead we "borrow" one of the other register. We first save its value
+ * into a new (temp) field in bpf_sock_ops_kern, use it, and then restore
+ * it at the end of the macro.
+ */
+#define SOCK_OPS_SET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ)			      \
+	do {								      \
+		int reg = BPF_REG_9;					      \
+		BUILD_BUG_ON(FIELD_SIZEOF(OBJ, OBJ_FIELD) >		      \
+			     FIELD_SIZEOF(struct bpf_sock_ops, BPF_FIELD));   \
+		if (si->dst_reg == reg || si->src_reg == reg)		      \
+			reg--;						      \
+		if (si->dst_reg == reg || si->src_reg == reg)		      \
+			reg--;						      \
+		*insn++ = BPF_STX_MEM(BPF_DW, si->dst_reg, reg,		      \
+				      offsetof(struct bpf_sock_ops_kern,      \
+					       temp));			      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
+						struct bpf_sock_ops_kern,     \
+						is_fullsock),		      \
+				      reg, si->dst_reg,			      \
+				      offsetof(struct bpf_sock_ops_kern,      \
+					       is_fullsock));		      \
+		*insn++ = BPF_JMP_IMM(BPF_JEQ, reg, 0, 2);		      \
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(			      \
+						struct bpf_sock_ops_kern, sk),\
+				      reg, si->dst_reg,			      \
+				      offsetof(struct bpf_sock_ops_kern, sk));\
+		*insn++ = BPF_STX_MEM(BPF_FIELD_SIZEOF(OBJ, OBJ_FIELD),	      \
+				      reg, si->src_reg,			      \
+				      offsetof(OBJ, OBJ_FIELD));	      \
+		*insn++ = BPF_LDX_MEM(BPF_DW, reg, si->dst_reg,		      \
+				      offsetof(struct bpf_sock_ops_kern,      \
+					       temp));			      \
+	} while (0)
+
+#define SOCK_OPS_GET_OR_SET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ, TYPE)	      \
+	do {								      \
+		if (TYPE == BPF_WRITE)					      \
+			SOCK_OPS_SET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ);	      \
+		else							      \
+			SOCK_OPS_GET_FIELD(BPF_FIELD, OBJ_FIELD, OBJ);	      \
+	} while (0)
+
+	case offsetof(struct bpf_sock_ops, snd_cwnd):
+		SOCK_OPS_GET_FIELD(snd_cwnd, snd_cwnd, struct tcp_sock);
+		break;
+
+	case offsetof(struct bpf_sock_ops, srtt_us):
+		SOCK_OPS_GET_FIELD(srtt_us, srtt_us, struct tcp_sock);
 		break;
 
 	case offsetof(struct bpf_sock_ops, bpf_sock_ops_cb_flags):
@@ -9473,71 +9406,68 @@ static u32 sock_ops_convert_ctx_access(enum bpf_access_type type,
 		SOCK_OPS_GET_OR_SET_FIELD(sk_txhash, sk_txhash,
 					  struct sock, type);
 		break;
-	case offsetof(struct bpf_sock_ops, snd_cwnd):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(snd_cwnd);
-		break;
-	case offsetof(struct bpf_sock_ops, srtt_us):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(srtt_us);
-		break;
 	case offsetof(struct bpf_sock_ops, snd_ssthresh):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(snd_ssthresh);
+		SOCK_OPS_GET_FIELD(snd_ssthresh, snd_ssthresh, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, rcv_nxt):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(rcv_nxt);
+		SOCK_OPS_GET_FIELD(rcv_nxt, rcv_nxt, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, snd_nxt):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(snd_nxt);
+		SOCK_OPS_GET_FIELD(snd_nxt, snd_nxt, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, snd_una):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(snd_una);
+		SOCK_OPS_GET_FIELD(snd_una, snd_una, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, mss_cache):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(mss_cache);
+		SOCK_OPS_GET_FIELD(mss_cache, mss_cache, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, ecn_flags):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(ecn_flags);
+		SOCK_OPS_GET_FIELD(ecn_flags, ecn_flags, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, rate_delivered):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(rate_delivered);
+		SOCK_OPS_GET_FIELD(rate_delivered, rate_delivered, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, rate_interval_us):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(rate_interval_us);
+		SOCK_OPS_GET_FIELD(rate_interval_us, rate_interval_us,
+				   struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, packets_out):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(packets_out);
+		SOCK_OPS_GET_FIELD(packets_out, packets_out, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, retrans_out):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(retrans_out);
+		SOCK_OPS_GET_FIELD(retrans_out, retrans_out, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, total_retrans):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(total_retrans);
+		SOCK_OPS_GET_FIELD(total_retrans, total_retrans, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, segs_in):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(segs_in);
+		SOCK_OPS_GET_FIELD(segs_in, segs_in, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, data_segs_in):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(data_segs_in);
+		SOCK_OPS_GET_FIELD(data_segs_in, data_segs_in, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, segs_out):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(segs_out);
+		SOCK_OPS_GET_FIELD(segs_out, segs_out, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, data_segs_out):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(data_segs_out);
+		SOCK_OPS_GET_FIELD(data_segs_out, data_segs_out, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, lost_out):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(lost_out);
+		SOCK_OPS_GET_FIELD(lost_out, lost_out, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, sacked_out):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(sacked_out);
+		SOCK_OPS_GET_FIELD(sacked_out, sacked_out, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, bytes_received):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(bytes_received);
+		SOCK_OPS_GET_FIELD(bytes_received, bytes_received, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, bytes_acked):
-		SOCK_OPS_GET_TCP_SOCK_FIELD(bytes_acked);
+		SOCK_OPS_GET_FIELD(bytes_acked, bytes_acked, struct tcp_sock);
 		break;
 	case offsetof(struct bpf_sock_ops, sk):
-		SOCK_OPS_GET_SK();
+		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern, sk),
+				      si->dst_reg, si->src_reg,
+				      offsetof(struct bpf_sock_ops_kern, sk));
 		break;
 	case offsetof(struct bpf_sock_ops, skb_data_end):
 		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct bpf_sock_ops_kern,
@@ -9856,7 +9786,6 @@ const struct bpf_verifier_ops lwt_seg6local_verifier_ops = {
 };
 
 const struct bpf_prog_ops lwt_seg6local_prog_ops = {
-	.test_run		= bpf_prog_test_run_skb,
 };
 
 const struct bpf_verifier_ops cg_sock_verifier_ops = {

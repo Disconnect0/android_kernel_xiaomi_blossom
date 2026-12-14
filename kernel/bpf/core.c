@@ -1804,7 +1804,7 @@ bool bpf_prog_array_compatible(struct bpf_array *array,
 		ret = true;
 	} else {
 		ret = array->aux->owner.type  == fp->type &&
-		      array->aux->owner.jited == fp->jited;
+		      array->aux->owner.jited == fp->jited ;
 	}
 	spin_unlock(&array->aux->owner.lock);
 	return ret;
