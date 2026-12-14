@@ -85,7 +85,6 @@
 #include <asm/memory.h>
 #endif
 #include <linux/of_device.h>
-#include <linux/of_reserved_mem.h>
 
 #include "mt66xx_reg.h"
 
@@ -376,15 +375,10 @@ static int axiDmaSetup(struct platform_device *pdev,
 	prChipInfo = prDriverData->chip_info;
 
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
+	/* Device-tree platform devices already have their reserved memory assigned. */
 	ret = _init_resv_mem(pdev);
 	if (ret)
 		goto exit;
-	ret = of_reserved_mem_device_init(&pdev->dev);
-	if (ret) {
-		DBGLOG(INIT, ERROR, "of_reserved_mem_device_init failed(%d).\n",
-				ret);
-		goto exit;
-	}
 #else
 	ret = of_dma_configure(&pdev->dev, pdev->dev.of_node, true);
 	if (ret) {
