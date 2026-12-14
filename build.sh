@@ -361,14 +361,19 @@ case "$USE_CCACHE" in
 esac
 
 if [[ "$CCACHE_ENABLED" == true ]]; then
+	CCACHE_BIN="$(command -v ccache)"
 	export CCACHE_DIR="${CCACHE_DIR:-$HOME/.cache/ccache}"
 	export CCACHE_COMPRESS="${CCACHE_COMPRESS:-true}"
 	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}"
 	export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$ROOT_DIR}"
 	export CCACHE_NOHASHDIR="${CCACHE_NOHASHDIR:-true}"
 	export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-file_macro,include_file_mtime,include_file_ctime,time_macros}"
-	ccache -z >/dev/null
-	KERNEL_MAKE_ARGS+=(CC="ccache clang")
+	CCACHE_WRAPPER_DIR="$(mktemp -d)"
+	trap 'rm -rf -- "$CCACHE_WRAPPER_DIR"' EXIT
+	ln -s -- "$CCACHE_BIN" "$CCACHE_WRAPPER_DIR/clang"
+	ln -s -- "$CCACHE_BIN" "$CCACHE_WRAPPER_DIR/clang++"
+	export PATH="$CCACHE_WRAPPER_DIR:$PATH"
+	"$CCACHE_BIN" -z >/dev/null
 	printf 'ccache enabled (dir: %s, max size: %s)\n' "$CCACHE_DIR" "$CCACHE_MAXSIZE"
 fi
 
@@ -377,7 +382,7 @@ make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig
 make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz
 
 if [[ "$CCACHE_ENABLED" == true ]]; then
-	ccache -s
+	"$CCACHE_BIN" -s
 fi
 
 IMAGE="$OUT_DIR/arch/arm64/boot/Image.gz"
