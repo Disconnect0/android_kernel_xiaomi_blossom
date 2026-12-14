@@ -91,6 +91,7 @@ jobs:
             bc \
             bison \
             build-essential \
+            ccache \
             cpio \
             curl \
             flex \
@@ -142,6 +143,14 @@ jobs:
           path: ~/tc/a3-clang
           key: ${{ steps.tc.outputs.cache-key }}
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ steps.tc.outputs.cache-key }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ steps.tc.outputs.cache-key }}-
+
       - name: Prepare AnyKernel3 (if configured)
         env:
           AK3_REPO: ${{ inputs.anykernel3_repo || vars.ANYKERNEL3_REPO }}
@@ -169,6 +178,7 @@ jobs:
           TOOLCHAIN_METHOD: ${{ steps.tc.outputs.method }}
           TOOLCHAIN_URL: ${{ steps.tc.outputs.url }}
           TOOLCHAIN_BRANCH: ${{ steps.tc.outputs.branch }}
+          USE_CCACHE: 'true'
         run: ./build.sh
 
       - name: Collect build outputs

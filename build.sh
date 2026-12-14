@@ -12,6 +12,7 @@ DEFAULT_TARGZ_REPO="https://github.com/a3-Prjkt/a3-llvmbuild"
 TOOLCHAIN_METHOD="${TOOLCHAIN_METHOD:-git}"
 TOOLCHAIN_URL="${TOOLCHAIN_URL:-}"
 TOOLCHAIN_BRANCH="${TOOLCHAIN_BRANCH:-$A3_CLANG_BRANCH}"
+USE_CCACHE="${USE_CCACHE:-auto}"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 CROSS_COMPILE_COMPAT="${CROSS_COMPILE_COMPAT:-arm-linux-androideabi-}"
 if [[ -z "${ANYKERNEL3_DIR:-}" ]]; then
@@ -35,6 +36,7 @@ Options may be combined, for example: ./build.sh --deps --clean
 Options:
   --deps                  Install build dependencies (bc, flex, bison, libssl-dev, libxml2), then build
   --clean                 Remove the output directory, then build
+  --ccache                Require and enable ccache for kernel compilation
   --regen                 Regenerate arch/arm64/configs/blossom_defconfig and exit
   --resolve-toolchain-url Print the resolved toolchain URL/path and exit
   --help                  Show this help
@@ -45,6 +47,8 @@ Optional environment variables:
   TOOLCHAIN_METHOD    Toolchain source type: git (default) or tar.gz
   TOOLCHAIN_URL       Git URL, .tar.gz URL/path, GitHub repo URL (for latest release), or "latest"
   TOOLCHAIN_BRANCH    Git branch/tag when TOOLCHAIN_METHOD=git (default: 16.x)
+  USE_CCACHE          Use ccache: auto (default), true, or false
+  CCACHE_DIR          ccache cache directory (default: ~/.cache/ccache)
   CROSS_COMPILE       AArch64 GNU tool prefix (default: aarch64-linux-gnu-)
   CROSS_COMPILE_COMPAT ARM GNU tool prefix (default: arm-linux-androideabi-)
   ANYKERNEL3_DIR      AnyKernel3 directory to package with the kernel
@@ -63,6 +67,7 @@ for option in "$@"; do
 		--help|-h) SHOW_HELP=true ;;
 		--deps) RUN_DEPS=true ;;
 		--clean|-c) CLEAN_OUT=true ;;
+		--ccache) USE_CCACHE=true ;;
 		--regen|-r) REGENERATE=true ;;
 		--resolve-toolchain-url) RESOLVE_TOOLCHAIN_URL=true ;;
 		*)
@@ -334,9 +339,46 @@ if ! command -v llvm-size >/dev/null 2>&1 && command -v "${CROSS_COMPILE}size" >
 	KERNEL_MAKE_ARGS+=(OBJSIZE="${CROSS_COMPILE}size")
 fi
 
+CCACHE_ENABLED=false
+case "$USE_CCACHE" in
+	auto)
+		if command -v ccache >/dev/null 2>&1; then
+			CCACHE_ENABLED=true
+		fi
+		;;
+	true|1|yes)
+		if ! command -v ccache >/dev/null 2>&1; then
+			printf 'USE_CCACHE=%s requested but ccache is not installed.\n' "$USE_CCACHE" >&2
+			exit 1
+		fi
+		CCACHE_ENABLED=true
+		;;
+	false|0|no) ;;
+	*)
+		printf 'Unsupported USE_CCACHE value: %s (expected auto, true, or false)\n' "$USE_CCACHE" >&2
+		exit 2
+		;;
+esac
+
+if [[ "$CCACHE_ENABLED" == true ]]; then
+	export CCACHE_DIR="${CCACHE_DIR:-$HOME/.cache/ccache}"
+	export CCACHE_COMPRESS="${CCACHE_COMPRESS:-true}"
+	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}"
+	export CCACHE_BASEDIR="${CCACHE_BASEDIR:-$ROOT_DIR}"
+	export CCACHE_NOHASHDIR="${CCACHE_NOHASHDIR:-true}"
+	export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-file_macro,include_file_mtime,include_file_ctime,time_macros}"
+	ccache -z >/dev/null
+	KERNEL_MAKE_ARGS+=(CC="ccache clang")
+	printf 'ccache enabled (dir: %s, max size: %s)\n' "$CCACHE_DIR" "$CCACHE_MAXSIZE"
+fi
+
 make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG"
 make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig
 make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz
+
+if [[ "$CCACHE_ENABLED" == true ]]; then
+	ccache -s
+fi
 
 IMAGE="$OUT_DIR/arch/arm64/boot/Image.gz"
 if [[ ! -f "$IMAGE" ]]; then
