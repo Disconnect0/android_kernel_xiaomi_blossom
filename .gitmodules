@@ -2,3 +2,7 @@
 	path = ak3
 	url = https://github.com/Disconnect0/AnyKernel3.git
 	branch = blossom
+[submodule "KernelSU"]
+	path = KernelSU
+	url = https://github.com/Baka-SU/BakaSU.git
+	branch = main
