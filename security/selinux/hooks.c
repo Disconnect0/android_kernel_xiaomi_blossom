@@ -3160,7 +3160,7 @@ static bool has_cap_mac_admin(bool audit)
 	return true;
 }
 
-static int selinux_inode_setxattr(struct dentry *dentry, const char *name,
+int selinux_inode_setxattr(struct dentry *dentry, const char *name,
 				  const void *value, size_t size, int flags)
 {
 	struct inode *inode = d_backing_inode(dentry);
@@ -3295,7 +3295,7 @@ static void selinux_inode_post_setxattr(struct dentry *dentry, const char *name,
 }
 
 #ifdef CONFIG_KSU_SUSFS
-static int susfs_selinux_inode_setxattr(struct dentry *dentry, const char *name,
+int susfs_selinux_inode_setxattr(struct dentry *dentry, const char *name,
 				  const void *value, size_t size, int flags)
 {
 	struct inode *inode = d_backing_inode(dentry);
@@ -3431,7 +3431,7 @@ static void susfs_selinux_inode_post_setxattr(struct dentry *dentry, const char 
 	return;
 }
 
-static int handle_selinux_inode_setxattr(struct dentry *dentry, const char *name,
+int handle_selinux_inode_setxattr(struct dentry *dentry, const char *name,
 				  const void *value, size_t size, int flags)
 {
 	if ((likely(current_uid().val >= 10000 && ksu_selinux_hide_running)))
