@@ -505,7 +505,6 @@ struct cfs_rq {
 
 	s64			avg_vruntime;
 	u64			avg_load;
-	u64			runnable_weight;
 
 
 	u64			exec_clock;
