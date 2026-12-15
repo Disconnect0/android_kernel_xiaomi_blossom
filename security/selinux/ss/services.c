@@ -3852,7 +3852,7 @@ static int susfs_string_to_context_struct(struct policydb *pol,
 
 	*p++ = 0;
 
-	usrdatum = symtab_search(&pol->p_users, scontextp);
+	usrdatum = hashtab_search(pol->p_users.table, scontextp);
 	if (!usrdatum)
 		goto out;
 
@@ -3868,7 +3868,7 @@ static int susfs_string_to_context_struct(struct policydb *pol,
 
 	*p++ = 0;
 
-	role = symtab_search(&pol->p_roles, scontextp);
+	role = hashtab_search(pol->p_roles.table, scontextp);
 	if (!role)
 		goto out;
 	ctx->role = role->value;
@@ -3880,7 +3880,7 @@ static int susfs_string_to_context_struct(struct policydb *pol,
 	oldc = *p;
 	*p++ = 0;
 
-	typdatum = symtab_search(&pol->p_types, scontextp);
+	typdatum = hashtab_search(pol->p_types.table, scontextp);
 
 	if (typdatum && !typdatum->attribute) {
 		if (likely(susfs_is_sus_type_rcu(typdatum->value)))
