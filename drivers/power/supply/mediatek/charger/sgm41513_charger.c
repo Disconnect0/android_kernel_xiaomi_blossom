@@ -534,7 +534,7 @@ static int sgm41513_force_dpdm(struct sgm41513 *sgm)
 EXPORT_SYMBOL_GPL(sgm41513_force_dpdm);
 /* hs14 code for SR-AL6528A-01-306 by gaozhengwei at 2022/09/06 end */
 
-static int sgm41513_enable_batfet(struct sgm41513 *sgm)
+static __maybe_unused int sgm41513_enable_batfet(struct sgm41513 *sgm)
 {
     const u8 val = REG07_BATFET_ON << REG07_BATFET_DIS_SHIFT;
 
@@ -543,7 +543,7 @@ static int sgm41513_enable_batfet(struct sgm41513 *sgm)
 }
 EXPORT_SYMBOL_GPL(sgm41513_enable_batfet);
 
-static int sgm41513_disable_batfet(struct sgm41513 *sgm)
+static __maybe_unused int sgm41513_disable_batfet(struct sgm41513 *sgm)
 {
     const u8 val = REG07_BATFET_OFF << REG07_BATFET_DIS_SHIFT;
 
@@ -552,7 +552,7 @@ static int sgm41513_disable_batfet(struct sgm41513 *sgm)
 }
 EXPORT_SYMBOL_GPL(sgm41513_disable_batfet);
 
-static int sgm41513_set_batfet_delay(struct sgm41513 *sgm, uint8_t delay)
+static __maybe_unused int sgm41513_set_batfet_delay(struct sgm41513 *sgm, uint8_t delay)
 {
     u8 val;
 
@@ -923,7 +923,7 @@ static irqreturn_t sgm41513_irq_handler(int irq, void *data)
 /* hs14 code for SR-AL6528A-01-306 by gaozhengwei at 2022/09/06 end */
 
 /* hs14 code for SR-AL6528A-01-259 by zhouyuhang at 2022/09/15 start*/
-static int sgm41513_set_shipmode(struct charger_device *chg_dev, bool en)
+static __maybe_unused int sgm41513_set_shipmode(struct charger_device *chg_dev, bool en)
 {
     int ret;
     u8 val;
@@ -943,7 +943,7 @@ static int sgm41513_set_shipmode(struct charger_device *chg_dev, bool en)
     return ret;
 }
 
-static int sgm41513_get_shipmode(struct charger_device *chg_dev)
+static __maybe_unused int sgm41513_get_shipmode(struct charger_device *chg_dev)
 {
     int ret;
     u8 val;
@@ -977,7 +977,7 @@ static int sgm41513_disable_battfet_rst(struct sgm41513 *sgm)
 /* hs14 code for SR-AL6528A-01-259 by zhouyuhang at 2022/09/15 end*/
 
 /* hs14 code for  SR-AL6528A-01-339 by shanxinkai at 2022/09/30 start*/
-static int sgm41513_get_charging_status(struct charger_device *chg_dev,
+static __maybe_unused int sgm41513_get_charging_status(struct charger_device *chg_dev,
     int *chg_stat)
 {
     int ret;
@@ -1229,7 +1229,7 @@ static int sgm41513_plug_out(struct charger_device *chg_dev)
 }
 
 /* hs14 code for P221116-03489 by wenyaqi at 2022/11/23 start */
-static int sgm41513_bypass_chgdet(struct charger_device *chg_dev, bool bypass_chgdet_en)
+static __maybe_unused int sgm41513_bypass_chgdet(struct charger_device *chg_dev, bool bypass_chgdet_en)
 {
     int ret = 0;
     struct sgm41513 *sgm = dev_get_drvdata(&chg_dev->dev);
@@ -1571,7 +1571,7 @@ static int sgm41513_do_event(struct charger_device *chg_dev, u32 event, u32 args
 /* hs14 code for AL6528A-164|AL6528ADEU-643 by gaozhengwei|wenyaqi at 2022/10/13 end */
 
 /* hs14 code for SR-AL6528A-01-299 by gaozhengwei at 2022/09/02 start */
-static int sgm41513_set_hiz_mode(struct charger_device *chg_dev, bool en)
+static __maybe_unused int sgm41513_set_hiz_mode(struct charger_device *chg_dev, bool en)
 {
     int ret;
     struct sgm41513 *sgm = dev_get_drvdata(&chg_dev->dev);
@@ -1587,7 +1587,7 @@ static int sgm41513_set_hiz_mode(struct charger_device *chg_dev, bool en)
     return ret;
 }
 
-static int sgm41513_get_hiz_mode(struct charger_device *chg_dev)
+static __maybe_unused int sgm41513_get_hiz_mode(struct charger_device *chg_dev)
 {
     int ret;
     struct sgm41513 *bq = dev_get_drvdata(&chg_dev->dev);
@@ -1618,14 +1618,14 @@ static int sgm41513_set_boost_ilmt(struct charger_device *chg_dev, u32 curr)
 }
 
 /* hs14 code for AL6528ADEU-580 by gaozhengwei at 2022/10/09 start */
-static int sgm41513_get_vbus_status(struct charger_device *chg_dev)
+static __maybe_unused int sgm41513_get_vbus_status(struct charger_device *chg_dev)
 {
     struct sgm41513 *sgm = dev_get_drvdata(&chg_dev->dev);
 
     return sgm->vbus_stat;
 }
 
-static int sgm41513_dynamic_set_hwovp_threshold(struct charger_device *chg_dev,
+static __maybe_unused int sgm41513_dynamic_set_hwovp_threshold(struct charger_device *chg_dev,
                     int adapter_type)
 {
     struct sgm41513 *sgm = dev_get_drvdata(&chg_dev->dev);
