@@ -82,7 +82,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          fetch-depth: 1
+
+      - name: Checkout submodules (shallow)
+        run: |
+          if ! git submodule update --init --recursive --depth=1; then
+            git submodule update --init --recursive
+          fi
 
       - name: Install build dependencies
         run: |
