@@ -2213,7 +2213,7 @@ static struct platform_driver m4uDrv = {
 
 static int __init MTK_M4U_Init(void)
 {
-	int ret = 0;
+	int ret __maybe_unused = 0;
 
 	gM4uDev = kzalloc(sizeof(struct m4u_device), GFP_KERNEL);
 

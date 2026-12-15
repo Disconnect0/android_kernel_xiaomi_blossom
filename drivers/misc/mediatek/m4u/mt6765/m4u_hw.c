@@ -54,6 +54,7 @@ m4u_invalid_tlb(int m4u_id, int L2_en, int isInvAll,
 {
 	unsigned int reg = F_MMU_INV_EN_L1;
 	unsigned long m4u_base = gM4UBaseAddr[m4u_id];
+	unsigned long flags;
 
 	if (mva_start >= mva_end)
 		isInvAll = 1;
@@ -64,8 +65,6 @@ m4u_invalid_tlb(int m4u_id, int L2_en, int isInvAll,
 		mva_start = round_down(mva_start, SZ_4K);
 		mva_end = round_up(mva_end, SZ_4K);
 	}
-
-	unsigned long flags;
 
 	spin_lock_irqsave(&gM4u_reg_lock, flags);
 	M4U_WriteReg32(m4u_base, REG_INVLID_SEL, reg);
@@ -440,6 +439,7 @@ m4u_config_prog_dist(M4U_PORT_ID port, int dir,
 	unsigned int larb = m4u_port_2_larb_id(port);
 	unsigned int larb_port = m4u_port_2_larb_port(port);
 	struct m4u_prog_dist *pProgPfh = gM4UProgPfh[m4u_index];
+	unsigned long flags;
 
 	if (unlikely(larb >= SMI_LARB_NR)) {
 		return -1;
@@ -474,8 +474,6 @@ m4u_config_prog_dist(M4U_PORT_ID port, int dir,
 	pProgPfh[free_id].sel = sel;
 	mutex_unlock(&gM4u_prog_pfh_mutex);
 
-	unsigned long flags;
-
 	spin_lock_irqsave(&gM4u_reg_lock, flags);
 
 	m4uHw_set_field_by_mask(m4u_base,
@@ -509,6 +507,7 @@ int m4u_invalid_prog_dist_by_id(int port)
 	unsigned long m4u_base = gM4UBaseAddr[m4u_index];
 	struct m4u_prog_dist *pProgPfh =
 	    gM4UProgPfh[m4u_index] + M4U_PROG_PFH_NUM(m4u_index) * m4u_slave_id;
+	unsigned long flags;
 
 	mutex_lock(&gM4u_prog_pfh_mutex);
 	for (i = 0; i < M4U_PROG_PFH_NUM(m4u_index); i++) {
@@ -521,8 +520,6 @@ int m4u_invalid_prog_dist_by_id(int port)
 
 	if (i == M4U_PROG_PFH_NUM(m4u_index))
 		return -1;
-
-	unsigned long flags;
 
 	spin_lock_irqsave(&gM4u_reg_lock, flags);
 	/* set to default value */
@@ -540,6 +537,7 @@ int m4u_insert_seq_range(M4U_PORT_ID port,
 	unsigned int m4u_slave_id = m4u_port_2_m4u_slave_id(port);
 	struct m4u_range_des *pSeq =
 		gM4USeq[m4u_index] + M4U_SEQ_NUM(m4u_index) * m4u_slave_id;
+	unsigned long flags;
 
 	if (MVAEnd - MVAStart < PAGE_SIZE) {
 		return free_id;
@@ -584,8 +582,6 @@ int m4u_insert_seq_range(M4U_PORT_ID port,
 	/* align mva end to 1M */
 	MVAEnd |= ~F_SQ_VA_MASK;
 
-	unsigned long flags;
-
 	spin_lock_irqsave(&gM4u_reg_lock, flags);
 	M4U_WriteReg32(gM4UBaseAddr[m4u_index],
 		REG_MMU_SQ_START(m4u_slave_id, free_id), MVAStart);
@@ -603,12 +599,11 @@ int m4u_invalid_seq_range_by_id(int port, int seq_id)
 	unsigned long m4u_base = gM4UBaseAddr[m4u_index];
 	struct m4u_range_des *pSeq =
 		gM4USeq[m4u_index] + M4U_SEQ_NUM(m4u_index) * m4u_slave_id;
+	unsigned long flags;
 
 	mutex_lock(&gM4u_seq_mutex);
 	pSeq[seq_id].Enabled = 0;
 	mutex_unlock(&gM4u_seq_mutex);
-
-	unsigned long flags;
 
 	spin_lock_irqsave(&gM4u_reg_lock, flags);
 	M4U_WriteReg32(m4u_base, REG_MMU_SQ_START(m4u_slave_id, seq_id), 0);
@@ -623,6 +618,7 @@ static int _m4u_config_port(int port, int virt, int sec, int dis, int dir)
 	int m4u_index = m4u_port_2_m4u_id(port);
 	unsigned long larb_base;
 	unsigned int larb, larb_port;
+	unsigned long flags;
 
 	if (dir != 0 || dis != 1)
 		m4u_config_prog_dist(port, dir, dis, 1, 0, 0);
@@ -631,8 +627,6 @@ static int _m4u_config_port(int port, int virt, int sec, int dis, int dir)
 
 	if (virt == 0)
 		m4u_invalid_prog_dist_by_id(port);
-
-	unsigned long flags;
 
 	spin_lock_irqsave(&gM4u_reg_lock, flags);
 
