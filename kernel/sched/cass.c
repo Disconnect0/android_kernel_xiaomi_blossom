@@ -51,7 +51,7 @@ void cass_cpu_util(struct cass_cpu_cand *c, int this_cpu, bool sync)
 	}
 
 	/* Get the capacity of this CPU adjusted for thermal pressure */
-	c->cap = arch_scale_cpu_capacity(c->cpu) - thermal_load_avg(rq);
+	c->cap = arch_scale_cpu_capacity(c->cpu);
 
 	/*
 	 * Account for lost capacity due to time spent in RT/DL tasks and IRQs.
@@ -148,7 +148,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	 * non-preemptible contexts are implicitly RCU-safe.
 	 *
 	 */
-	for_each_cpu_and(cpu, &p->cpus_allowed, cpu_active_mask) {
+	for_each_cpu_and(cpu, &p->cpus_mask, cpu_active_mask) {
 		/* Use the free candidate slot for @curr */
 		struct cass_cpu_cand *curr = &cands[cidx];
 		struct cpuidle_state *idle_state;
@@ -204,7 +204,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		}
 	}
 
-	return best ? best->cpu : cpumask_first(&p->cpus_allowed);
+	return best ? best->cpu : cpumask_first(&p->cpus_mask);
 }
 
 static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
