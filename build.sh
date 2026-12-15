@@ -80,7 +80,7 @@ done
 
 if [[ "$SHOW_HELP" == true ]]; then
 	usage
-	exit 0
+	return 0
 fi
 
 if [[ "$RUN_DEPS" == true ]]; then
@@ -99,7 +99,7 @@ fi
 if [[ "$REGENERATE" == true ]]; then
 	make -C "$ROOT_DIR" O="$OUT_DIR" ARCH=arm64 "$DEFCONFIG" savedefconfig
 	cp -- "$OUT_DIR/defconfig" "$ROOT_DIR/arch/arm64/configs/$DEFCONFIG"
-	exit 0
+	return 0
 fi
 
 resolve_github_targz_release() {
