@@ -14,6 +14,14 @@ config ZRAM
 
 	  See Documentation/blockdev/zram.txt for more information.
 
+config ZRAM_FORCE_ZSTD
+	bool "Force zstd as the only zram compressor"
+	depends on ZRAM
+	select CRYPTO_ZSTD
+	help
+	  Restrict zram to zstd. Other compression algorithms cannot be
+	  selected through the zram sysfs interface.
+
 choice
 	prompt "Default zram compressor"
 	default ZRAM_DEF_COMP_ZSTD
@@ -21,6 +29,7 @@ choice
 
 config ZRAM_DEF_COMP_LZO
 	bool "lzo"
+	depends on !ZRAM_FORCE_ZSTD
 	select CRYPTO_LZO
 
 config ZRAM_DEF_COMP_ZSTD
@@ -29,6 +38,7 @@ config ZRAM_DEF_COMP_ZSTD
 
 config ZRAM_DEF_COMP_LZ4
 	bool "lz4"
+	depends on !ZRAM_FORCE_ZSTD
 	select CRYPTO_LZ4
 
 endchoice
