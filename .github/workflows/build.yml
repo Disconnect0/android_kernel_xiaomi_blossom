@@ -24,10 +24,10 @@ on:
         options:
           - auto
           - git
-          - tar.gz
+          - tar
         default: auto
       toolchain_url:
-        description: 'Toolchain git URL or .tar.gz URL/path'
+        description: 'Toolchain git URL or .tar.gz/.tar.xz URL/path'
         required: false
         type: string
         default: ''
@@ -49,12 +49,12 @@ on:
         type: string
         default: ''
       toolchain_method:
-        description: 'Toolchain source: auto, git, or tar.gz'
+        description: 'Toolchain source: auto, git, or tar'
         required: false
         type: string
         default: 'auto'
       toolchain_url:
-        description: 'Toolchain git URL or .tar.gz URL/path'
+        description: 'Toolchain git URL or .tar.gz/.tar.xz URL/path'
         required: false
         type: string
         default: ''
@@ -131,7 +131,11 @@ jobs:
           if [[ "$method" == "git" ]]; then
             url="${url:-https://gitlab.com/a3-Prjkt/a3-clang.git}"
             branch="${branch:-16.x}"
-          elif [[ "$method" == "tar.gz" || "$method" == "targz" || "$method" == "tar" ]]; then
+          elif [[ "$method" == "tar.gz" || "$method" == "targz" || "$method" == "tar.xz" ]]; then
+            method="tar"
+          fi
+
+          if [[ "$method" == "tar" ]]; then
             url="$(TOOLCHAIN_METHOD="$method" TOOLCHAIN_URL="$url" ./build.sh --resolve-toolchain-url)"
           fi
 
