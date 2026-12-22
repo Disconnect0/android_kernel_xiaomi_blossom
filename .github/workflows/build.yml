@@ -198,6 +198,13 @@ jobs:
           cp out/arch/arm64/boot/Image.gz dist/Image.gz
 
           shopt -s nullglob
+          for img in out/dtb.img out/dtbo.img; do
+            if [[ -f "$img" ]]; then
+              cp -- "$img" dist/
+              echo "Device tree image found: $img"
+            fi
+          done
+
           zips=(out/*.zip)
           if (( ${#zips[@]} > 0 )); then
             cp "${zips[@]}" dist/

@@ -41,6 +41,11 @@ Options:
   --resolve-toolchain-url Print the resolved toolchain URL/path and exit
   --help                  Show this help
 
+Outputs:
+  out/arch/arm64/boot/Image.gz   Compressed kernel image
+  out/dtb.img                    Device tree blob (raw mtk.dtb)
+  out/dtbo.img                   Device tree overlay image (mkdtimg format)
+
 Optional environment variables:
   CLANG_DIR           Directory containing clang and LLVM tools
   TOOLCHAIN_DIR       Toolchain checkout/extract directory (default: ~/tc/a3-clang)
@@ -384,7 +389,7 @@ fi
 
 make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG"
 make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig
-make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz
+make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz dtbs
 
 if [[ "$CCACHE_ENABLED" == true ]]; then
 	"$CCACHE_BIN" -s
@@ -397,6 +402,29 @@ if [[ ! -f "$IMAGE" ]]; then
 fi
 
 printf 'Kernel image: %s\n' "$IMAGE"
+
+# Build device tree images (dtb.img and dtbo.img).
+# dtb.img  - raw device tree blob (mtk.dtb, concatenated main DTB)
+# dtbo.img - device tree overlay image (mkdtimg format from dtboimg.cfg)
+DTB="$OUT_DIR/arch/arm64/boot/mtk.dtb"
+DTBOIMG_CFG="$OUT_DIR/dtboimg.cfg"
+
+if [[ -f "$DTB" ]]; then
+	cp -- "$DTB" "$OUT_DIR/dtb.img"
+	printf 'dtb.img: %s\n' "$OUT_DIR/dtb.img"
+else
+	printf 'dtb not found: %s; skipping dtb.img.\n' "$DTB" >&2
+fi
+
+if [[ -f "$DTBOIMG_CFG" ]]; then
+	if ! command -v python3 >/dev/null 2>&1; then
+		printf 'python3 is required to build dtbo.img.\n' >&2
+		exit 1
+	fi
+	python3 "$ROOT_DIR/scripts/mkdtimg.py" dtbo "$OUT_DIR/dtbo.img" "$DTBOIMG_CFG"
+else
+	printf 'dtboimg.cfg not found; skipping dtbo.img.\n'
+fi
 
 if [[ -d "$ANYKERNEL3_DIR" ]]; then
 	if ! command -v zip >/dev/null 2>&1; then
@@ -411,6 +439,12 @@ if [[ -d "$ANYKERNEL3_DIR" ]]; then
 		trap 'rm -rf -- "$STAGING_DIR"' EXIT
 		cp -a -- "$ANYKERNEL3_DIR/." "$STAGING_DIR/"
 		cp -- "$IMAGE" "$STAGING_DIR/Image.gz"
+		if [[ -f "$OUT_DIR/dtb.img" ]]; then
+			cp -- "$OUT_DIR/dtb.img" "$STAGING_DIR/dtb.img"
+		fi
+		if [[ -f "$OUT_DIR/dtbo.img" ]]; then
+			cp -- "$OUT_DIR/dtbo.img" "$STAGING_DIR/dtbo.img"
+		fi
 		cd "$STAGING_DIR"
 		zip -r9 "$ARCHIVE" . -x '.git' '.git/*' 'README.md' '*placeholder*'
 	)
