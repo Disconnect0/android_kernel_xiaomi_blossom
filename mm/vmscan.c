@@ -4669,7 +4669,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc
 		if (should_abort_lru_gen_scan(lruvec, sc, reclaimed))
 			break;
 
-		cond_resched();
+		cond_resched_tasks_rcu_qs();
 	}
 
 	if (!need_aging)
