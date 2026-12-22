@@ -39,7 +39,7 @@ on:
         type: string
         default: ''
       toolchain_method:
-        description: 'Toolchain source (auto uses repo var or defaults to git)'
+        description: 'Toolchain source (auto uses repo var or defaults to tar)'
         required: false
         type: choice
         options:
