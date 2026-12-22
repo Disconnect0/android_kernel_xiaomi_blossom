@@ -426,6 +426,13 @@ firmware_class.path=/vendor/firmware";
 				min-residency-us = <1200>;
 			};
 
+			/* TODO: measure actual entry/exit latencies on MT6765
+			 * and adjust these values.  Deeper states must have
+			 * higher latencies and longer min-residency so the
+			 * cpuidle governor does not over-select them for short
+			 * idles (which causes wake latency and prevents deep
+			 * sleep residency).
+			 */
 			SODI: sodi {
 				compatible = "arm,idle-state";
 				arm,psci-suspend-param = <0x01010002>;
@@ -437,25 +444,25 @@ firmware_class.path=/vendor/firmware";
 			SODI3: sodi3 {
 				compatible = "arm,idle-state";
 				arm,psci-suspend-param = <0x01010003>;
-				entry-latency-us = <800>;
-				exit-latency-us = <1000>;
-				min-residency-us = <2000>;
+				entry-latency-us = <1000>;
+				exit-latency-us = <1200>;
+				min-residency-us = <3000>;
 			};
 
 			DPIDLE: dpidle {
 				compatible = "arm,idle-state";
 				arm,psci-suspend-param = <0x01010004>;
-				entry-latency-us = <800>;
-				exit-latency-us = <1000>;
-				min-residency-us = <2000>;
+				entry-latency-us = <1200>;
+				exit-latency-us = <1500>;
+				min-residency-us = <5000>;
 			};
 
 			SUSPEND: suspend {
 				compatible = "arm,idle-state";
 				arm,psci-suspend-param = <0x01010005>;
-				entry-latency-us = <800>;
-				exit-latency-us = <1000>;
-				min-residency-us = <2000>;
+				entry-latency-us = <1500>;
+				exit-latency-us = <2000>;
+				min-residency-us = <8000>;
 			};
 		};
 	};
