@@ -38,9 +38,19 @@ static unsigned long default_set_0_mask = 0x000F;
 static unsigned long default_set_1_mask = 0x00F0;
 
 static int mtk_rgidle_enter(struct cpuidle_device *dev,
-			struct cpuidle_driver *drv, int index);
+				struct cpuidle_driver *drv, int index);
 static int mtk_mcidle_enter(struct cpuidle_device *dev,
-			struct cpuidle_driver *drv, int index);
+				struct cpuidle_driver *drv, int index);
+static int mtk_cpuoff_enter(struct cpuidle_device *dev,
+				struct cpuidle_driver *drv, int index);
+static int mtk_cluster_off_enter(struct cpuidle_device *dev,
+				 struct cpuidle_driver *drv, int index);
+static int mtk_sodi_enter(struct cpuidle_device *dev,
+			  struct cpuidle_driver *drv, int index);
+static int mtk_dpidle_enter(struct cpuidle_device *dev,
+			 struct cpuidle_driver *drv, int index);
+static int mtk_sodi3_enter(struct cpuidle_device *dev,
+			 struct cpuidle_driver *drv, int index);
 
 static struct cpuidle_driver mtk_cpuidle_driver_set_0 = {
 	.name             = "mtk_acao_cpuidle_set_0",
@@ -60,7 +70,47 @@ static struct cpuidle_driver mtk_cpuidle_driver_set_0 = {
 		.name			= "mcdi",
 		.desc			= "mcdi",
 	},
-	.state_count = 2,
+	.states[2] = {
+		.enter			= mtk_cpuoff_enter,
+		.exit_latency		= 300,
+		.target_residency	= 1500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "cpu_off",
+		.desc			= "cpu_off",
+	},
+	.states[3] = {
+		.enter			= mtk_cluster_off_enter,
+		.exit_latency		= 600,
+		.target_residency	= 1500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "cluster_off",
+		.desc			= "cluster_off",
+	},
+	.states[4] = {
+		.enter			= mtk_sodi_enter,
+		.exit_latency		= 1200,
+		.target_residency	= 1500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "sodi",
+		.desc			= "sodi",
+	},
+	.states[5] = {
+		.enter			= mtk_dpidle_enter,
+		.exit_latency		= 1200,
+		.target_residency	= 1500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "dpidle",
+		.desc			= "dpidle",
+	},
+	.states[6] = {
+		.enter			= mtk_sodi3_enter,
+		.exit_latency		= 5000,
+		.target_residency	= 10500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "sodi3",
+		.desc			= "sodi3",
+	},
+	.state_count = 7,
 	.safe_state_index = 0,
 };
 
@@ -83,7 +133,47 @@ static struct cpuidle_driver mtk_cpuidle_driver_set_1 = {
 		.name			= "mcdi",
 		.desc			= "mcdi",
 	},
-	.state_count = 2,
+	.states[2] = {
+		.enter			= mtk_cpuoff_enter,
+		.exit_latency		= 300,
+		.target_residency	= 4500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "cpu_off",
+		.desc			= "cpu_off",
+	},
+	.states[3] = {
+		.enter			= mtk_cluster_off_enter,
+		.exit_latency		= 600,
+		.target_residency	= 4500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "cluster_off",
+		.desc			= "cluster_off",
+	},
+	.states[4] = {
+		.enter			= mtk_sodi_enter,
+		.exit_latency		= 1200,
+		.target_residency	= 4500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "sodi",
+		.desc			= "sodi",
+	},
+	.states[5] = {
+		.enter			= mtk_dpidle_enter,
+		.exit_latency		= 1200,
+		.target_residency	= 4500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "dpidle",
+		.desc			= "dpidle",
+	},
+	.states[6] = {
+		.enter			= mtk_sodi3_enter,
+		.exit_latency		= 5000,
+		.target_residency	= 10500,
+		.flags			= CPUIDLE_FLAG_TIMER_STOP,
+		.name			= "sodi3",
+		.desc			= "sodi3",
+	},
+	.state_count = 7,
 	.safe_state_index = 0,
 };
 
@@ -223,14 +313,49 @@ void mcdi_set_state_res(int cpu_type, int state, unsigned int val)
 }
 
 static int mtk_rgidle_enter(struct cpuidle_device *dev,
-			      struct cpuidle_driver *drv, int index)
+				      struct cpuidle_driver *drv, int index)
 {
 	wfi_enter(dev->cpu);
 	return index;
 }
 
 static int mtk_mcidle_enter(struct cpuidle_device *dev,
-			      struct cpuidle_driver *drv, int index)
+				      struct cpuidle_driver *drv, int index)
+{
+	mcdi_enter(dev->cpu);
+	return index;
+}
+
+static int mtk_cpuoff_enter(struct cpuidle_device *dev,
+			    struct cpuidle_driver *drv, int index)
+{
+	mcdi_enter(dev->cpu);
+	return index;
+}
+
+static int mtk_cluster_off_enter(struct cpuidle_device *dev,
+				 struct cpuidle_driver *drv, int index)
+{
+	mcdi_enter(dev->cpu);
+	return index;
+}
+
+static int mtk_sodi_enter(struct cpuidle_device *dev,
+			  struct cpuidle_driver *drv, int index)
+{
+	mcdi_enter(dev->cpu);
+	return index;
+}
+
+static int mtk_dpidle_enter(struct cpuidle_device *dev,
+			    struct cpuidle_driver *drv, int index)
+{
+	mcdi_enter(dev->cpu);
+	return index;
+}
+
+static int mtk_sodi3_enter(struct cpuidle_device *dev,
+			   struct cpuidle_driver *drv, int index)
 {
 	mcdi_enter(dev->cpu);
 	return index;
@@ -288,4 +413,3 @@ void mtk_cpuidle_unregister_driver(void)
 	cpuidle_unregister_driver(&mtk_cpuidle_driver_set_0);
 	cpuidle_unregister_driver(&mtk_cpuidle_driver_set_1);
 }
-
