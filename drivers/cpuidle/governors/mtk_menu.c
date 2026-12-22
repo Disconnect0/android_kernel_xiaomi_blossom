@@ -3,6 +3,7 @@
  * Copyright (c) 2017 MediaTek Inc.
  */
 
+#include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/cpuidle.h>
 #include <linux/pm_qos.h>
@@ -675,6 +676,7 @@ unsigned int get_menu_predict_us(void)
 
 	return data->predicted_us;
 }
+EXPORT_SYMBOL_GPL(get_menu_predict_us);
 
 unsigned int get_menu_next_timer_us(void)
 {
@@ -682,6 +684,7 @@ unsigned int get_menu_next_timer_us(void)
 
 	return data->next_timer_us;
 }
+EXPORT_SYMBOL_GPL(get_menu_next_timer_us);
 
 static struct cpuidle_governor menu_governor = {
 	.name =		"mtk_menu",
