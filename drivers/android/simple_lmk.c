@@ -512,7 +512,7 @@ static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
 		slmk_timeout = 145;
 	} else {
 		// 3GB or lower
-		slmk_minfree = 64;
+		slmk_minfree = 256;
 		slmk_timeout = 200;
 	}
 
