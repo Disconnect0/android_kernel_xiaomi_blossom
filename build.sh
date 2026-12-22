@@ -44,7 +44,7 @@ Options:
 Optional environment variables:
   CLANG_DIR           Directory containing clang and LLVM tools
   TOOLCHAIN_DIR       Toolchain checkout/extract directory (default: ~/tc/a3-clang)
-  TOOLCHAIN_METHOD    Toolchain source type: git (default) or tar
+  TOOLCHAIN_METHOD    Toolchain source type: tar (default) or git
   TOOLCHAIN_URL       Git URL, .tar.gz/.tar.xz URL/path, GitHub repo URL (for latest release), or "latest"
   TOOLCHAIN_BRANCH    Git branch/tag when TOOLCHAIN_METHOD=git (default: 16.x)
   USE_CCACHE          Use ccache: auto (default), true, or false
