@@ -4749,17 +4749,20 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, bool 
 	return min_seq[!can_swap] + MIN_NR_GENS <= max_seq ? nr_to_scan : 0;
 }
 
-static bool should_abort_lru_gen_scan(struct lruvec *lruvec,
-				      struct scan_control *sc,
-				      unsigned long reclaimed)
+static bool should_abort_lru_gen_reclaim(struct pglist_data *pgdat,
+					 struct scan_control *sc)
 {
 	int i;
 
-	/* Memcg reclaim must keep its normal fairness semantics. */
+	/* Memcg reclaim retains its normal fairness semantics. */
 	if (!global_reclaim(sc))
 		return false;
 
-	if (sc->nr_reclaimed - reclaimed >=
+	if (!current_is_kswapd() && fatal_signal_pending(current))
+		return true;
+
+	/* The target is global across lruvecs, not per memcg. */
+	if (sc->nr_reclaimed >=
 	    max(sc->nr_to_reclaim, compact_gap(sc->order)))
 		return true;
 
@@ -4768,7 +4771,7 @@ static bool should_abort_lru_gen_scan(struct lruvec *lruvec,
 		return false;
 
 	for (i = 0; i <= sc->reclaim_idx; i++) {
-		struct zone *zone = lruvec_pgdat(lruvec)->node_zones + i;
+		struct zone *zone = pgdat->node_zones + i;
 		unsigned long mark = high_wmark_pages(zone) + MIN_LRU_BATCH;
 
 		if (managed_zone(zone) &&
@@ -4776,7 +4779,21 @@ static bool should_abort_lru_gen_scan(struct lruvec *lruvec,
 			return false;
 	}
 
+	/* Kswapd should abort if all eligible zones are safe. */
 	return true;
+}
+
+static bool should_abort_lru_gen_scan(struct lruvec *lruvec,
+				      unsigned long seq,
+				      struct scan_control *sc)
+{
+	DEFINE_MAX_SEQ(lruvec);
+
+	/* Bound page-table aging performed by one direct reclaimer. */
+	if (!current_is_kswapd() && max_seq - seq > 1)
+		return true;
+
+	return should_abort_lru_gen_reclaim(lruvec_pgdat(lruvec), sc);
 }
 
 static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
@@ -4787,6 +4804,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc
 	bool swapped = false;
 	unsigned long reclaimed = sc->nr_reclaimed;
 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
+	DEFINE_MAX_SEQ(lruvec);
 
 	blk_start_plug(&plug);
 
@@ -4821,7 +4839,7 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc
 		scanned += delta;
 		if (scanned >= nr_to_scan)
 			break;
-		if (should_abort_lru_gen_scan(lruvec, sc, reclaimed))
+		if (should_abort_lru_gen_scan(lruvec, max_seq, sc))
 			break;
 
 		cond_resched_tasks_rcu_qs();
@@ -5509,6 +5527,12 @@ static void lru_gen_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc
 {
 }
 
+static bool should_abort_lru_gen_reclaim(struct pglist_data *pgdat,
+					 struct scan_control *sc)
+{
+	return false;
+}
+
 #endif /* CONFIG_LRU_GEN */
 
 /*
@@ -5819,6 +5843,18 @@ static bool shrink_node(pg_data_t *pgdat, struct scan_control *sc)
 			vmpressure(sc->gfp_mask, memcg, false,
 				   sc->nr_scanned - scanned,
 				   sc->nr_reclaimed - reclaimed, sc->order);
+
+			/*
+			 * The classic outer loop predates MGLRU's memcg LRU. Stop
+			 * the complete global pass once its aggregate target or
+			 * kswapd high-watermark condition is satisfied; otherwise
+			 * each app cgroup can reclaim the target independently.
+			 */
+			if (lru_gen_enabled() && !lru_gen_switching() &&
+			    should_abort_lru_gen_reclaim(pgdat, sc)) {
+				mem_cgroup_iter_break(root, memcg);
+				break;
+			}
 
 			/*
 			 * Direct reclaim and kswapd have to scan all memory
