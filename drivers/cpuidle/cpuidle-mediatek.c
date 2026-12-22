@@ -37,12 +37,24 @@ static int mtk_idle_state_enter(struct cpuidle_device *dev,
 				int idx)
 {
 	int ret;
+	int prepare_rc = 0;
 
 	if (mtk_pwr_conservation) {
-		ret = mtk_pwr_conservation(MTK_CPUIDLE_PREPARE, drv, idx);
-		idx = ret ? 0 : idx;
+		prepare_rc = mtk_pwr_conservation(MTK_CPUIDLE_PREPARE, drv, idx);
+		if (prepare_rc) {
+			/*
+			 * Prepare refused this idle state.  Fall back to the
+			 * shallowest state instead of entering a deep state
+			 * the platform is not ready for.
+			 */
+			idx = 0;
+		}
+
 		ret = __mtk_lp_enter(idx);
-		mtk_pwr_conservation(MTK_CPUIDLE_RESUME, drv, idx);
+
+		/* Only invoke resume if the platform accepted the entry. */
+		if (!prepare_rc)
+			mtk_pwr_conservation(MTK_CPUIDLE_RESUME, drv, idx);
 	} else
 		ret = CPU_PM_CPU_IDLE_ENTER(arm_cpuidle_suspend, 0);
 
