@@ -19,20 +19,24 @@
 #include "zcomp.h"
 
 static const char * const backends[] = {
+#ifdef CONFIG_ZRAM_FORCE_ZSTD
+	"zstd",
+#else
 #if IS_ENABLED(CONFIG_CRYPTO_LZO)
-	"lzo"
+	"lzo",
 #endif
 #if IS_ENABLED(CONFIG_CRYPTO_LZ4)
-	"lz4"
+	"lz4",
 #endif
 #if IS_ENABLED(CONFIG_CRYPTO_LZ4HC)
-	"lz4hc"
+	"lz4hc",
 #endif
 #if IS_ENABLED(CONFIG_CRYPTO_842)
-	"842"
+	"842",
 #endif
 #if IS_ENABLED(CONFIG_CRYPTO_ZSTD)
-	"zstd"
+	"zstd",
+#endif
 #endif
 };
 
@@ -66,6 +70,10 @@ static int zcomp_strm_init(struct zcomp_strm *zstrm, struct zcomp *comp)
 
 bool zcomp_available_algorithm(const char *comp)
 {
+#ifdef CONFIG_ZRAM_FORCE_ZSTD
+	if (strcmp(comp, "zstd"))
+		return false;
+#endif
 	/*
 	 * Crypto does not ignore a trailing new line symbol,
 	 * so make sure you don't supply a string containing
