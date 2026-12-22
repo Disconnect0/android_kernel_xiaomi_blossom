@@ -2429,11 +2429,16 @@ static bool swap_is_allowed(void)
 		prev_time = jiffies;
 	}
 
-	/* Only kswapd is allowed to do more jobs */
+#ifdef CONFIG_VM_EVENT_COUNTERS
+	/* Avoid swap storms while kswapd observes swap thrashing. */
 	if (!current_is_kswapd())
 		return false;
 
 	return no_thrashing;
+#else
+	/* Without VM counters, direct reclaim must be allowed to use ZRAM. */
+	return true;
+#endif
 }
 #endif
 

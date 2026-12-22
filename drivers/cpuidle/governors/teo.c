@@ -696,6 +696,7 @@ static struct cpuidle_governor teo_governor = {
 	.reflect =	teo_reflect,
 };
 
+#ifndef CONFIG_CPU_IDLE_GOV_MTK_MENU
 /*
  * Map TEO internal data to MTK expected symbols
  */
@@ -715,6 +716,7 @@ unsigned int get_menu_next_timer_us(void)
 	return ktime_to_us(cpu_data->sleep_length_ns);
 }
 EXPORT_SYMBOL_GPL(get_menu_next_timer_us);
+#endif
 
 static int __init teo_governor_init(void)
 {
