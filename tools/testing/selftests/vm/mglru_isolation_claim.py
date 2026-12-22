@@ -14,6 +14,9 @@ struct page { int refs; bool lru, mapped, dirty, anon, swapcache; int owner; };
 struct lruvec { int deleted; };
 struct scan_control { bool may_unmap, may_writepage; unsigned int gfp_mask; };
 #define __GFP_IO 1
+#define LRU_NO_WRITEPAGE 0
+#define LRU_NO_GFP_IO 1
+#define __count_vm_event(e) ((void)(e))
 #define page_mapped(p) ((p)->mapped)
 #define PageDirty(p) ((p)->dirty)
 #define PageAnon(p) ((p)->anon)
