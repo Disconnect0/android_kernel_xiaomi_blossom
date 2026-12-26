@@ -511,8 +511,9 @@ static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
 		slmk_minfree = 155;
 		slmk_timeout = 145;
 	} else {
-		// 3GB or lower
-		slmk_minfree = 256;
+		// 3GB or lower: use a smaller minfree so the killer does not
+		// wipe out several apps per reclaim on low-RAM devices.
+		slmk_minfree = 64;
 		slmk_timeout = 200;
 	}
 

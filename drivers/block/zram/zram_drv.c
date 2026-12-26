@@ -46,6 +46,17 @@ static char *default_compressor = CONFIG_ZRAM_DEF_COMP;
 
 module_param(default_compressor, charp, 0644);
 
+/* Default disksize in bytes for each zram device. When 0 (the default),
+ * the disksize is automatically chosen based on total RAM at init time:
+ *   RAM <= 3GB  -> 25% of RAM, capped at 512 MiB
+ *   RAM  > 3GB  -> 15% of RAM, capped at 1024 MiB
+ * Set a non-zero value (e.g. via kernel cmdline "zram.default_disksize=...")
+ * to override the automatic sizing.
+ */
+static unsigned long default_disksize;
+
+module_param(default_disksize, ulong, 0644);
+
 /* Module params (documentation at end) */
 static unsigned int num_devices = 1;
 /*
@@ -2194,16 +2205,47 @@ static void zram_reset_device(struct zram *zram)
 	up_write(&zram->init_lock);
 }
 
+static int zram_set_disksize(struct zram *zram, u64 disksize)
+{
+	struct zcomp *comp;
+	int err;
+	u32 prio;
+
+	disksize = PAGE_ALIGN(disksize);
+	if (!zram_meta_alloc(zram, disksize))
+		return -ENOMEM;
+
+	for (prio = 0; prio < ZRAM_MAX_COMPS; prio++) {
+		if (!zram->comp_algs[prio])
+			continue;
+
+		comp = zcomp_create(zram->comp_algs[prio]);
+		if (IS_ERR(comp)) {
+			err = PTR_ERR(comp);
+			goto out_free_comps;
+		}
+
+		zram->comps[prio] = comp;
+		zram->num_active_comps++;
+	}
+	zram->disksize = disksize;
+	set_capacity_and_notify(zram->disk, zram->disksize >> SECTOR_SHIFT);
+	return 0;
+
+out_free_comps:
+	zram_destroy_comps(zram);
+	zram_meta_free(zram, disksize);
+	return err;
+}
+
 static ssize_t disksize_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
 {
 	u64 disksize;
-	struct zcomp *comp;
 	struct zram *zram = dev_to_zram(dev);
 	int err;
-	u32 prio;
 
-	disksize = (u64)4096 * SZ_1M;
+	disksize = memparse(buf, NULL);
 	if (!disksize)
 		return -EINVAL;
 
@@ -2214,36 +2256,10 @@ static ssize_t disksize_store(struct device *dev,
 		goto out_unlock;
 	}
 
-	disksize = PAGE_ALIGN(disksize);
-	if (!zram_meta_alloc(zram, disksize)) {
-		err = -ENOMEM;
-		goto out_unlock;
-	}
-
-	for (prio = 0; prio < ZRAM_MAX_COMPS; prio++) {
-		if (!zram->comp_algs[prio])
-			continue;
-
-		comp = zcomp_create(zram->comp_algs[prio]);
-		if (IS_ERR(comp)) {
-			pr_err("Cannot initialise %s compressing backend\n",
-			       zram->comp_algs[prio]);
-			err = PTR_ERR(comp);
-			goto out_free_comps;
-		}
-
-		zram->comps[prio] = comp;
-		zram->num_active_comps++;
-	}
-	zram->disksize = disksize;
-	set_capacity_and_notify(zram->disk, zram->disksize >> SECTOR_SHIFT);
+	err = zram_set_disksize(zram, disksize);
 	up_write(&zram->init_lock);
+	return err ? err : len;
 
-	return len;
-
-out_free_comps:
-	zram_destroy_comps(zram);
-	zram_meta_free(zram, disksize);
 out_unlock:
 	up_write(&zram->init_lock);
 	return err;
@@ -2450,6 +2466,37 @@ static int zram_add(void)
 	add_disk(zram->disk);
 
 	comp_algorithm_set(zram, ZRAM_PRIMARY_COMP, default_compressor);
+
+	/* Activate zram with a sensible default disksize so compressed swap
+	 * is available without userspace writing to /sys/block/zramX/disksize.
+	 * On low-RAM (<= 3GB) devices this reduces memory pressure so the LMK
+	 * does not have to kill as many apps. */
+	{
+		u64 disksize = default_disksize;
+		int err;
+
+		if (!disksize) {
+			unsigned long total_mb =
+				totalram_pages() >> (20 - PAGE_SHIFT);
+
+			if (total_mb > 3072) {
+				/* > 3GB: 15% of RAM, capped at 1 GiB */
+				disksize = min_t(u64, 1024ULL << 20,
+						 (u64)total_mb * 15 / 100 *
+						 (1ULL << 20));
+			} else {
+				/* <= 3GB: 25% of RAM, capped at 512 MiB */
+				disksize = min_t(u64, 512ULL << 20,
+						 (u64)total_mb * 25 / 100 *
+						 (1ULL << 20));
+			}
+		}
+
+		err = zram_set_disksize(zram, disksize);
+		if (err < 0)
+			pr_err("Failed to set default disksize for device %d\n",
+			       device_id);
+	}
 
 	zram_debugfs_register(zram);
 	pr_info("Added device: %s\n", zram->disk->disk_name);
