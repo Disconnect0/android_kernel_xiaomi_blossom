@@ -4,12 +4,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="$ROOT_DIR/out"
+BUILD_LOG="$ROOT_DIR/build.log"
 DEFCONFIG="blossom_defconfig"
 TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-$HOME/tc/a3-clang}"
 CLANG_DIR="${CLANG_DIR:-$TOOLCHAIN_DIR/bin}"
 A3_CLANG_BRANCH="16.x"
-DEFAULT_TARGZ_REPO="https://github.com/a3-Prjkt/a3-llvmbuild"
-TOOLCHAIN_METHOD="${TOOLCHAIN_METHOD:-git}"
+DEFAULT_TAR_REPO="https://github.com/a3-Prjkt/a3-llvmbuild"
+TOOLCHAIN_METHOD="${TOOLCHAIN_METHOD:-tar}"
 TOOLCHAIN_URL="${TOOLCHAIN_URL:-}"
 TOOLCHAIN_BRANCH="${TOOLCHAIN_BRANCH:-$A3_CLANG_BRANCH}"
 USE_CCACHE="${USE_CCACHE:-auto}"
@@ -44,8 +45,8 @@ Options:
 Optional environment variables:
   CLANG_DIR           Directory containing clang and LLVM tools
   TOOLCHAIN_DIR       Toolchain checkout/extract directory (default: ~/tc/a3-clang)
-  TOOLCHAIN_METHOD    Toolchain source type: git (default) or tar.gz
-  TOOLCHAIN_URL       Git URL, .tar.gz URL/path, GitHub repo URL (for latest release), or "latest"
+  TOOLCHAIN_METHOD    Toolchain source type: tar (default) or git
+  TOOLCHAIN_URL       Git URL, .tar.gz/.tar.xz URL/path, GitHub repo URL (for latest release), or "latest"
   TOOLCHAIN_BRANCH    Git branch/tag when TOOLCHAIN_METHOD=git (default: 16.x)
   USE_CCACHE          Use ccache: auto (default), true, or false
   CCACHE_DIR          ccache cache directory (default: ~/.cache/ccache)
@@ -53,6 +54,10 @@ Optional environment variables:
   CROSS_COMPILE_COMPAT ARM GNU tool prefix (default: arm-linux-androideabi-)
   ANYKERNEL3_DIR      AnyKernel3 directory to package with the kernel
   JOBS                Number of parallel build jobs
+
+Outputs:
+  out/dtb.img   MediaTek device tree blob (raw copy of the built mtk.dtb)
+  out/Image.gz  Compressed kernel image
 EOF
 }
 
@@ -102,7 +107,7 @@ if [[ "$REGENERATE" == true ]]; then
 	return 0
 fi
 
-resolve_github_targz_release() {
+resolve_github_tar_release() {
 	local repo="$1"
 
 	repo="${repo%/}"
@@ -113,7 +118,7 @@ resolve_github_targz_release() {
 	repo="${repo#http://github.com/}"
 
 	if [[ ! "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-		printf 'Invalid GitHub repository for tar.gz release lookup: %s\n' "$1" >&2
+		printf 'Invalid GitHub repository for tar release lookup: %s\n' "$1" >&2
 		exit 1
 	fi
 
@@ -145,19 +150,23 @@ def fetch_json(url):
         return json.load(resp)
 
 
-def pick_targz(release):
+def pick_tar(release):
     if not isinstance(release, dict) or release.get("draft"):
         return None
     for asset in release.get("assets", []):
         name = asset.get("name", "")
-        if name.endswith(".tar.gz") or name.endswith(".tgz"):
+        if name.startswith("a3-toolchain-") and (name.endswith(".tar.xz") or name.endswith(".tar.gz")):
+            return asset.get("browser_download_url")
+    for asset in release.get("assets", []):
+        name = asset.get("name", "")
+        if name.endswith(".tar.xz") or name.endswith(".tar.gz") or name.endswith(".tgz"):
             return asset.get("browser_download_url")
     return None
 
 
 try:
     latest = fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
-    url = pick_targz(latest)
+    url = pick_tar(latest)
     if url:
         print(url)
         sys.exit(0)
@@ -166,40 +175,39 @@ except urllib.error.HTTPError as exc:
         raise
 
 for release in fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=10"):
-    url = pick_targz(release)
+    url = pick_tar(release)
     if url:
         print(url)
         sys.exit(0)
 
-sys.stderr.write(f"No .tar.gz release asset found in {repo}\n")
+sys.stderr.write(f"No .tar.xz or .tar.gz release asset found in {repo}\n")
 sys.exit(1)
 PY
 }
 
-resolve_targz_source() {
+resolve_tar_source() {
 	local url="$1"
 
 	if [[ -z "$url" ]]; then
-		if [[ -f "$ROOT_DIR/a3-toolchain.tar.gz" ]]; then
-			printf '%s\n' "$ROOT_DIR/a3-toolchain.tar.gz"
-			return 0
-		fi
-		resolve_github_targz_release "$DEFAULT_TARGZ_REPO"
+		for archive in "$ROOT_DIR"/a3-toolchain*.tar.xz "$ROOT_DIR"/a3-toolchain*.tar.gz; do
+			if [[ -f "$archive" ]]; then printf '%s\n' "$archive"; return 0; fi
+		done
+		resolve_github_tar_release "$DEFAULT_TAR_REPO"
 		return 0
 	fi
 
 	if [[ "$url" == "latest" ]]; then
-		resolve_github_targz_release "$DEFAULT_TARGZ_REPO"
+		resolve_github_tar_release "$DEFAULT_TAR_REPO"
 		return 0
 	fi
 
-	if [[ "$url" != *.tar.gz && "$url" != *.tgz && "$url" != */releases/download/* && "$url" != */archive/* ]]; then
+	if [[ "$url" != *.tar.gz && "$url" != *.tar.xz && "$url" != *.tgz && "$url" != */releases/download/* && "$url" != */archive/* ]]; then
 		if [[ "$url" =~ ^https?://github\.com/ ]]; then
-			resolve_github_targz_release "$url"
+			resolve_github_tar_release "$url"
 			return 0
 		fi
 		if [[ ! -e "$url" && "$url" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
-			resolve_github_targz_release "$url"
+			resolve_github_tar_release "$url"
 			return 0
 		fi
 	fi
@@ -208,15 +216,16 @@ resolve_targz_source() {
 }
 
 if [[ "$RESOLVE_TOOLCHAIN_URL" == true ]]; then
+	case "$TOOLCHAIN_METHOD" in tar.gz|targz|tar.xz) TOOLCHAIN_METHOD=tar ;; esac
 	case "$TOOLCHAIN_METHOD" in
 		git)
 			printf '%s\n' "${TOOLCHAIN_URL:-https://gitlab.com/a3-Prjkt/a3-clang.git}"
 			;;
-		tar.gz|targz|tar)
-			resolve_targz_source "$TOOLCHAIN_URL"
+		tar)
+			resolve_tar_source "$TOOLCHAIN_URL"
 			;;
 		*)
-			printf 'Unsupported TOOLCHAIN_METHOD: %s (expected git or tar.gz)\n' "$TOOLCHAIN_METHOD" >&2
+			printf 'Unsupported TOOLCHAIN_METHOD: %s (expected git or tar)\n' "$TOOLCHAIN_METHOD" >&2
 			exit 2
 			;;
 	esac
@@ -227,6 +236,7 @@ fetch_toolchain() {
 	local method="$1"
 	local url="$2"
 	local branch="$3"
+	case "$method" in tar.gz|targz|tar.xz) method=tar ;; esac
 
 	mkdir -p -- "$(dirname -- "$TOOLCHAIN_DIR")"
 
@@ -244,8 +254,8 @@ fetch_toolchain() {
 			printf 'Cloning toolchain (%s) into %s\n' "$repo" "$TOOLCHAIN_DIR"
 			git clone "${clone_args[@]}" "$repo" "$TOOLCHAIN_DIR"
 			;;
-		tar.gz|targz|tar)
-			url="$(resolve_targz_source "$url")"
+		tar)
+			url="$(resolve_tar_source "$url")"
 			if ! command -v tar >/dev/null 2>&1; then
 				printf 'tar is required to extract the toolchain archive.\n' >&2
 				exit 1
@@ -263,7 +273,7 @@ fetch_toolchain() {
 						printf 'curl is required to download the toolchain archive.\n' >&2
 						exit 1
 					fi
-					archive="$tmp_dir/toolchain.tar.gz"
+					archive="$tmp_dir/toolchain-archive"
 					printf 'Downloading toolchain archive %s\n' "$url"
 					curl -fSL --retry 3 --retry-delay 5 -o "$archive" "$url"
 				else
@@ -275,7 +285,7 @@ fetch_toolchain() {
 					printf 'Extracting local toolchain archive %s\n' "$archive"
 				fi
 
-				tar -xzf "$archive" -C "$extract_dir"
+				tar -xf "$archive" -C "$extract_dir"
 
 				if [[ -x "$extract_dir/bin/clang" ]]; then
 					src_root="$extract_dir"
@@ -292,7 +302,7 @@ fetch_toolchain() {
 			)
 			;;
 		*)
-			printf 'Unsupported TOOLCHAIN_METHOD: %s (expected git or tar.gz)\n' "$method" >&2
+			printf 'Unsupported TOOLCHAIN_METHOD: %s (expected git or tar)\n' "$method" >&2
 			exit 2
 			;;
 	esac
@@ -377,9 +387,34 @@ if [[ "$CCACHE_ENABLED" == true ]]; then
 	printf 'ccache enabled (dir: %s, max size: %s)\n' "$CCACHE_DIR" "$CCACHE_MAXSIZE"
 fi
 
-make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG"
-make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig
-make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz
+show_build_log() {
+	if [[ -f "$BUILD_LOG" ]]; then
+		printf '\n=== Build log (tail of %s) ===\n' "$BUILD_LOG" >&2
+		tail -n 120 "$BUILD_LOG" >&2 || true
+	fi
+}
+trap 'show_build_log' ERR
+
+: > "$BUILD_LOG"
+printf 'Build log: %s\n' "$BUILD_LOG"
+
+make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG" 2>&1 | tee -a "$BUILD_LOG"
+make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig 2>&1 | tee -a "$BUILD_LOG"
+
+# Build device tree blobs and package dtb.img (raw MediaTek DTB from mtk.dtb;
+# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES builds mediatek/mt6765).
+make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" dtbs 2>&1 | tee -a "$BUILD_LOG"
+
+DTB_SRC="$OUT_DIR/arch/arm64/boot/dts/mediatek/mt6765.dtb"
+DTB_IMG="$OUT_DIR/dtb.img"
+cp -- "$DTB_SRC" "$DTB_IMG"
+if [[ ! -f "$DTB_IMG" ]]; then
+    printf 'dtb.img was not produced: %s\n' "$DTB_IMG" >&2
+    exit 1
+fi
+printf 'Device tree: %s\n' "$DTB_IMG"
+
+make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz 2>&1 | tee -a "$BUILD_LOG"
 
 if [[ "$CCACHE_ENABLED" == true ]]; then
 	"$CCACHE_BIN" -s
@@ -392,6 +427,7 @@ if [[ ! -f "$IMAGE" ]]; then
 fi
 
 printf 'Kernel image: %s\n' "$IMAGE"
+printf 'Build log: %s\n' "$BUILD_LOG"
 
 if [[ -d "$ANYKERNEL3_DIR" ]]; then
 	if ! command -v zip >/dev/null 2>&1; then
@@ -406,6 +442,7 @@ if [[ -d "$ANYKERNEL3_DIR" ]]; then
 		trap 'rm -rf -- "$STAGING_DIR"' EXIT
 		cp -a -- "$ANYKERNEL3_DIR/." "$STAGING_DIR/"
 		cp -- "$IMAGE" "$STAGING_DIR/Image.gz"
+		cp -- "$DTB_IMG" "$STAGING_DIR/"
 		cd "$STAGING_DIR"
 		zip -r9 "$ARCHIVE" . -x '.git' '.git/*' 'README.md' '*placeholder*'
 	)

@@ -48,6 +48,9 @@ struct reg_vibr {
 	bool vibr_shutdown;
 	struct reg_vibr_config vibr_conf;
 	struct notifier_block oc_handle;
+	unsigned int volts[32];
+	unsigned int nr_volts;
+	unsigned int level;
 };
 
 static int mt_vibra_parse_dt(struct device *dev,
@@ -365,6 +368,79 @@ static int regulator_oc_event(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+static struct reg_vibr *g_vibr;
+static struct kobject *tq_kobj;
+
+static ssize_t level_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%u\n", g_vibr->level);
+}
+
+static ssize_t level_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t size)
+{
+	unsigned int level;
+	int ret;
+
+	ret = kstrtouint(buf, 10, &level);
+	if (ret)
+		return ret;
+	if (level >= g_vibr->nr_volts)
+		return -EINVAL;
+
+	ret = regulator_set_voltage(g_vibr->vibr_conf.reg,
+			g_vibr->volts[level], g_vibr->volts[level]);
+	if (ret < 0)
+		return ret;
+
+	g_vibr->level = level;
+	return size;
+}
+
+static ssize_t max_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%u\n", g_vibr->nr_volts - 1);
+}
+
+static struct kobj_attribute level_attr = __ATTR_RW(level);
+static struct kobj_attribute max_attr = __ATTR(max, 0444, max_show, NULL);
+
+static void vibr_level_init(struct reg_vibr *vibr)
+{
+	struct regulator *reg = vibr->vibr_conf.reg;
+	int i, uv, n;
+
+	if (!reg)
+		return;
+
+	n = regulator_count_voltages(reg);
+	for (i = 0; i < n && vibr->nr_volts < ARRAY_SIZE(vibr->volts); i++) {
+		uv = regulator_list_voltage(reg, i);
+		if (uv < (int)vibr->vibr_conf.min_volt ||
+		    uv > (int)vibr->vibr_conf.max_volt)
+			continue;
+		pr_info("vibrator level %u = %d uV\n", vibr->nr_volts, uv);
+		vibr->volts[vibr->nr_volts++] = uv;
+	}
+	if (vibr->nr_volts < 2)
+		return;
+
+	vibr->level = vibr->nr_volts - 1;
+	if (regulator_set_voltage(reg, vibr->volts[vibr->level],
+			vibr->volts[vibr->level]) < 0)
+		pr_notice("set default level failed\n");
+
+	g_vibr = vibr;
+	tq_kobj = kobject_create_and_add("thunderquake_engine", kernel_kobj);
+	if (!tq_kobj)
+		return;
+	if (sysfs_create_file(tq_kobj, &level_attr.attr) ||
+	    sysfs_create_file(tq_kobj, &max_attr.attr))
+		pr_notice("create level nodes failed\n");
+}
+
 static int vib_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -419,6 +495,7 @@ static int vib_probe(struct platform_device *pdev)
 		pr_info("set voltage for regulator fail\n");
 		goto err;
 	}
+	vibr_level_init(m_vibr);
 	pr_info("probe success, end ---");
 	return 0;
 
@@ -435,6 +512,7 @@ static int vib_remove(struct platform_device *pdev)
 	cancel_work_sync(&vibr->vibr_work);
 	hrtimer_cancel(&vibr->vibr_timer);
 	devm_led_classdev_unregister(&pdev->dev, &led_vibr);
+	kobject_put(tq_kobj);
 
 	return 0;
 }

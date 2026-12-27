@@ -39,16 +39,16 @@ on:
         type: string
         default: ''
       toolchain_method:
-        description: 'Toolchain source (auto uses repo var or defaults to git)'
+        description: 'Toolchain source (auto uses repo var or defaults to tar)'
         required: false
         type: choice
         options:
           - auto
           - git
-          - tar.gz
+          - tar
         default: auto
       toolchain_url:
-        description: 'Toolchain git URL or .tar.gz URL/path'
+        description: 'Toolchain git URL or .tar.gz/.tar.xz URL/path'
         required: false
         type: string
         default: ''
