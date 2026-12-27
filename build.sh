@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="$ROOT_DIR/out"
+BUILD_LOG="$ROOT_DIR/build.log"
 DEFCONFIG="blossom_defconfig"
 TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-$HOME/tc/a3-clang}"
 CLANG_DIR="${CLANG_DIR:-$TOOLCHAIN_DIR/bin}"
@@ -53,6 +54,10 @@ Optional environment variables:
   CROSS_COMPILE_COMPAT ARM GNU tool prefix (default: arm-linux-androideabi-)
   ANYKERNEL3_DIR      AnyKernel3 directory to package with the kernel
   JOBS                Number of parallel build jobs
+
+Outputs:
+  out/dtb.img   MediaTek device tree blob (raw copy of the built mtk.dtb)
+  out/Image.gz  Compressed kernel image
 EOF
 }
 
@@ -382,9 +387,34 @@ if [[ "$CCACHE_ENABLED" == true ]]; then
 	printf 'ccache enabled (dir: %s, max size: %s)\n' "$CCACHE_DIR" "$CCACHE_MAXSIZE"
 fi
 
-make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG"
-make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig
-make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz
+show_build_log() {
+	if [[ -f "$BUILD_LOG" ]]; then
+		printf '\n=== Build log (tail of %s) ===\n' "$BUILD_LOG" >&2
+		tail -n 120 "$BUILD_LOG" >&2 || true
+	fi
+}
+trap 'show_build_log' ERR
+
+: > "$BUILD_LOG"
+printf 'Build log: %s\n' "$BUILD_LOG"
+
+make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" "$DEFCONFIG" 2>&1 | tee -a "$BUILD_LOG"
+make -C "$ROOT_DIR" "${KERNEL_MAKE_ARGS[@]}" olddefconfig 2>&1 | tee -a "$BUILD_LOG"
+
+# Build device tree blobs and package dtb.img (raw MediaTek DTB from mtk.dtb;
+# CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES builds mediatek/mt6765).
+make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" dtbs 2>&1 | tee -a "$BUILD_LOG"
+
+DTB_SRC="$OUT_DIR/arch/arm64/boot/dts/mediatek/mt6765.dtb"
+DTB_IMG="$OUT_DIR/dtb.img"
+cp -- "$DTB_SRC" "$DTB_IMG"
+if [[ ! -f "$DTB_IMG" ]]; then
+    printf 'dtb.img was not produced: %s\n' "$DTB_IMG" >&2
+    exit 1
+fi
+printf 'Device tree: %s\n' "$DTB_IMG"
+
+make -C "$ROOT_DIR" -j"$JOBS" "${KERNEL_MAKE_ARGS[@]}" Image.gz 2>&1 | tee -a "$BUILD_LOG"
 
 if [[ "$CCACHE_ENABLED" == true ]]; then
 	"$CCACHE_BIN" -s
@@ -397,6 +427,7 @@ if [[ ! -f "$IMAGE" ]]; then
 fi
 
 printf 'Kernel image: %s\n' "$IMAGE"
+printf 'Build log: %s\n' "$BUILD_LOG"
 
 if [[ -d "$ANYKERNEL3_DIR" ]]; then
 	if ! command -v zip >/dev/null 2>&1; then
@@ -411,6 +442,7 @@ if [[ -d "$ANYKERNEL3_DIR" ]]; then
 		trap 'rm -rf -- "$STAGING_DIR"' EXIT
 		cp -a -- "$ANYKERNEL3_DIR/." "$STAGING_DIR/"
 		cp -- "$IMAGE" "$STAGING_DIR/Image.gz"
+		cp -- "$DTB_IMG" "$STAGING_DIR/"
 		cd "$STAGING_DIR"
 		zip -r9 "$ARCHIVE" . -x '.git' '.git/*' 'README.md' '*placeholder*'
 	)
